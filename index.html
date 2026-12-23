@@ -325,8 +325,12 @@ function drawForecast(kind, data) {
   const show = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...o }).format(t);
   /* Break lines where a period is missing. */
   const gap = { hourly: 36e5, daily: DAY, weekly: 7 * DAY }[kind] * 1.5;
-  const runs = has => pts.filter(has).reduce((r, p) => {
-    if (r.length && p.t - r.at(-1).at(-1).t < gap) r.at(-1).push(p); else r.push([p]);
+  /* The forecast grows out of the last actual value, so the two lines meet. */
+  const now = pts.findLast(p => p.actual !== undefined);
+  const drawn = pts.map(p => (p === now && p.mid === undefined ? { ...p, lo: p.actual, mid: p.actual, hi: p.actual } : p));
+  const runs = has => drawn.filter(has).reduce((r, p) => {
+    const before = r.length ? r.at(-1).at(-1).t : -Infinity;
+    if (p.t - before < gap || (before === now.t && p.t > now.t)) r.at(-1).push(p); else r.push([p]);
     return r;
   }, []);
   const path = (ps, k) => ps.map(p => `${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`);

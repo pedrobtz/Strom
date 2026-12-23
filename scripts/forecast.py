@@ -175,14 +175,17 @@ def write_page_data(series):
         since = label(kind, actual.index[-1] - pd.Timedelta(days=SCORE_DAYS[kind]))
         scored = rows[rows["target"].isin(known) & (rows["target"] > since)]
         # For the chart: the last forecast made before each past period.
-        final = scored.drop_duplicates("target", keep="last").tail(spec["show"])
+        final = scored.drop_duplicates("target", keep="last").sort_values("target").tail(spec["show"])
+        # Ahead: the newest forecast, plus an earlier one for the period now under way.
+        ahead = rows[rows["target"] > label(kind, actual.index[-1])]
+        ahead = ahead.drop_duplicates("target", keep="last").sort_values("target")
         columns = ["target", "p10", "p50", "p90"]
         digits = 0 if kind == "hourly" else 1
         page[kind] = {
             "made": latest["made"].max() if len(latest) else None,
             "actual": [[label(kind, t), round(v, digits)] for t, v in actual.tail(spec["show"]).items()],
             "past": final[columns].values.tolist(),
-            "forecast": latest[~latest["target"].isin(known)][columns].values.tolist(),
+            "forecast": ahead[columns].values.tolist(),
             "score": summarise(
                 scored["target"].map(known).to_numpy(float),
                 *(scored[c].to_numpy(float) for c in ["p10", "p50", "p90", "baseline"]),
