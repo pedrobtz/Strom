@@ -37,6 +37,10 @@ jobs:
         run: python scripts/update_data.py
       - name: Forecast and score
         run: python scripts/forecast.py
+      # Today's forecast usually exists already, so make sure the model itself runs.
+      - name: Test the model on the past year
+        if: github.event_name == 'pull_request'
+        run: python scripts/forecast.py --backtest
       - name: Fetch cantons when a new month is out
         if: ${{ !cancelled() }}
         run: python scripts/update_cantons.py
