@@ -33,6 +33,8 @@ p { margin: 0; }
 .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 12px; }
 .filter label { display: inline-flex; align-items: center; gap: 8px; }
 .group { font-size: 1.25rem; margin-top: 48px; }
+#forecast-part .group { margin-top: 0; }
+#forecast-part[hidden] + .group { margin-top: 0; }
 select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; }
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .tiles .value { font-size: 1.5rem; font-weight: 600; line-height: 1.3; }
@@ -71,16 +73,6 @@ a { color: inherit; }
   <p id="status" role="status">Loading data…</p>
 
   <div id="content" hidden>
-    <p class="hero" id="hero"></p>
-    <p id="hero-note"></p>
-
-    <section class="card">
-      <h2>Consumption by year</h2>
-      <p class="muted">Terawatt-hours (TWh), complete years only</p>
-      <div class="plot" id="annual"></div>
-      <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="annual-table"></div></details>
-    </section>
-
     <div id="forecast-part" hidden>
       <h2 class="group">Forecast</h2>
       <div class="filter"><label>Show <select id="horizon">
@@ -106,6 +98,17 @@ a { color: inherit; }
       </section>
       <p class="muted note">Every morning a small pretrained model (Chronos-2-small) forecasts from past consumption alone; it knows nothing about weather or public holidays. Each forecast is saved before the period starts and never changed. Forecasts use the grid load from <a href="https://www.energy-charts.info/">energy-charts.info</a> (CC BY 4.0), which is available the same day but runs 4–11% above the official figures on the rest of this page.</p>
     </div>
+
+    <h2 class="group">Last 12 months</h2>
+    <p class="hero" id="hero"></p>
+    <p id="hero-note"></p>
+
+    <section class="card">
+      <h2>Consumption by year</h2>
+      <p class="muted">Terawatt-hours (TWh), complete years only</p>
+      <div class="plot" id="annual"></div>
+      <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="annual-table"></div></details>
+    </section>
 
     <h2 class="group">Explore by area and year</h2>
     <div class="filter">
@@ -322,8 +325,12 @@ function drawForecast(kind, data) {
   const show = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...o }).format(t);
   /* Break lines where a period is missing. */
   const gap = { hourly: 36e5, daily: DAY, weekly: 7 * DAY }[kind] * 1.5;
-  const runs = has => pts.filter(has).reduce((r, p) => {
-    if (r.length && p.t - r.at(-1).at(-1).t < gap) r.at(-1).push(p); else r.push([p]);
+  /* The forecast grows out of the last actual value, so the two lines meet. */
+  const now = pts.findLast(p => p.actual !== undefined);
+  const drawn = pts.map(p => (p === now && p.mid === undefined ? { ...p, lo: p.actual, mid: p.actual, hi: p.actual } : p));
+  const runs = has => drawn.filter(has).reduce((r, p) => {
+    const before = r.length ? r.at(-1).at(-1).t : -Infinity;
+    if (p.t - before < gap || (before === now.t && p.t > now.t)) r.at(-1).push(p); else r.push([p]);
     return r;
   }, []);
   const path = (ps, k) => ps.map(p => `${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`);
