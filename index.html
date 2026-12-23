@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strom: electricity consumption in Switzerland</title>
+<meta name="description" content="How much electricity Switzerland uses, by day and by year. Open data from the Swiss Federal Office of Energy.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M13 1 4 14h6l-1 9 11-14h-7z' fill='%23257de0'/></svg>">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink-2: #666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
+  --series: #257de0; --band: #dcdcdc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.1);
+    --series: #338ced; --band: #3d3d3d;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 40px 16px 56px; }
+h1 { font-size: 1.25rem; line-height: 1.3; margin: 0 0 24px; }
+h2 { font-size: 1.0625rem; line-height: 1.35; margin: 0; }
+p { margin: 0; }
+.muted { color: var(--ink-2); font-size: .875rem; }
+.hero { font-size: clamp(3rem, 11vw, 4.5rem); font-weight: 600; line-height: 1.1; letter-spacing: -.02em; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 16px; }
+.filter { display: flex; align-items: center; gap: 8px; margin-top: 40px; }
+select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.tiles .value { font-size: 1.5rem; font-weight: 600; line-height: 1.3; }
+@media (max-width: 560px) { .tiles { grid-template-columns: 1fr; gap: 12px; } }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.key { display: inline-block; width: 16px; height: 2px; background: var(--series); border-radius: 1px; }
+.key.area { height: 12px; background: var(--band); border-radius: 2px; }
+.plot { position: relative; margin-top: 12px; height: 280px; }
+.plot svg { display: block; width: 100%; height: 100%; border-radius: 4px; }
+.plot svg:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible, .scroll:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
+.plot text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.plot text.label { fill: var(--ink); font-weight: 600; }
+.tip { position: absolute; top: 0; left: 0; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; font-size: .8125rem; line-height: 1.45; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.tip div { display: flex; align-items: center; gap: 7px; }
+details { margin-top: 12px; }
+summary { cursor: pointer; color: var(--ink-2); font-size: .875rem; }
+.scroll { max-height: 280px; overflow: auto; margin-top: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .875rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--grid); }
+th { position: sticky; top: 0; background: var(--surface); font-weight: 600; }
+th:first-child, td:first-child { text-align: left; }
+footer { margin-top: 32px; }
+footer p + p { margin-top: 8px; }
+a { color: inherit; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Electricity consumption in Switzerland</h1>
+  <p id="status" role="status">Loading data…</p>
+
+  <div id="content" hidden>
+    <p class="hero" id="hero"></p>
+    <p id="hero-note"></p>
+
+    <section class="card">
+      <h2>Consumption by year</h2>
+      <p class="muted">Terawatt-hours (TWh), complete years only</p>
+      <div class="plot" id="annual"></div>
+      <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="annual-table"></div></details>
+    </section>
+
+    <div class="filter"><label for="year">Year</label><select id="year"></select></div>
+
+    <section class="card tiles" id="tiles"></section>
+
+    <section class="card">
+      <h2 id="daily-title"></h2>
+      <p class="muted">Gigawatt-hours (GWh) per day, average of the last 7 days. The axis does not start at zero.</p>
+      <div class="legend muted">
+        <span><i class="key"></i><b id="legend-year" style="font-weight:400"></b></span>
+        <span><i class="key area"></i><b id="legend-range" style="font-weight:400"></b></span>
+      </div>
+      <div class="plot" id="daily"></div>
+      <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="daily-table"></div></details>
+    </section>
+  </div>
+
+  <footer class="muted">
+    <p>National consumption (<span lang="de">Landesverbrauch</span>): what consumers use plus grid losses. The yearly and daily figures come from separate datasets, so their totals differ by a few percent. Recent figures are provisional.</p>
+    <p>Source: Swiss Federal Office of Energy, <a href="https://www.bfe-ogd.ch/ogd35/ogd35_schweizerische_elektrizitaetsbilanz_monatswerte.csv">monthly balance</a> and <a href="https://www.bfe-ogd.ch/ogd103/ogd103_stromverbrauch_swissgrid_lv_und_endv.csv">daily consumption (Swissgrid)</a>. <a href="https://github.com/pedrobtz/Strom">Code on GitHub</a>.</p>
+  </footer>
+</main>
+
+<script>
+"use strict";
+const MONTHLY = "https://www.bfe-ogd.ch/ogd35/ogd35_schweizerische_elektrizitaetsbilanz_monatswerte.csv";
+const DAILY = "https://www.bfe-ogd.ch/ogd103/ogd103_stromverbrauch_swissgrid_lv_und_endv.csv";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAY = 864e5;
+const $ = id => document.getElementById(id);
+const sum = a => a.reduce((x, y) => x + y, 0);
+const num = s => (s === undefined || s.trim() === "" ? NaN : Number(s));
+
+async function loadCsv(url, required) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const lines = (await res.text()).replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+  const head = lines[0].split(",");
+  for (const c of required) if (!head.includes(c)) throw new Error(`${url}: no column ${c}`);
+  return lines.slice(1).map(l => {
+    const cells = l.split(",");
+    return Object.fromEntries(head.map((h, i) => [h, cells[i]]));
+  });
+}
+
+/* ---- drawing helpers ---- */
+function svgEl(tag, attrs, parent, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.append(e);
+  return e;
+}
+function htmlEl(tag, cls, parent, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.append(e);
+  return e;
+}
+function frame(host, label) {
+  host.replaceChildren();
+  const w = host.clientWidth, h = host.clientHeight;
+  const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": label, tabindex: 0 }, host);
+  const tip = htmlEl("div", "tip", host);
+  tip.hidden = true;
+  return { svg, tip, w, h, left: 34, right: w - 16, top: 22, bottom: h - 24 };
+}
+function yAxis(f, ticks, y) {
+  ticks.forEach((t, i) => {
+    svgEl("line", { x1: f.left, x2: f.right, y1: y(t), y2: y(t), stroke: i ? "var(--grid)" : "var(--axis)" }, f.svg);
+    svgEl("text", { x: f.left - 8, y: y(t) + 4, "text-anchor": "end" }, f.svg, t);
+  });
+}
+/* rows: [value, label, key class]; key class null = no key */
+function showTip(f, x, title, rows) {
+  f.tip.replaceChildren();
+  htmlEl("div", "muted", f.tip, title);
+  for (const [value, name, key] of rows) {
+    const row = htmlEl("div", "", f.tip);
+    if (key !== null) htmlEl("i", "key " + key, row);
+    htmlEl("strong", "", row, value);
+    htmlEl("span", "muted", row, name);
+  }
+  f.tip.hidden = false;
+  const tw = f.tip.offsetWidth;
+  const left = x + 12 + tw > f.w ? x - 12 - tw : x + 12;
+  f.tip.style.left = Math.max(0, Math.min(left, f.w - tw)) + "px";
+}
+/* Pointer and arrow keys both pick the nearest of n positions. */
+function interact(f, n, nearest, show, hide) {
+  let i = n - 1;
+  const go = k => { i = Math.max(0, Math.min(n - 1, k)); show(i); };
+  const off = () => { f.tip.hidden = true; hide(); };
+  const point = e => go(nearest(e.clientX - f.svg.getBoundingClientRect().left));
+  f.svg.addEventListener("pointermove", point);
+  f.svg.addEventListener("pointerdown", point);
+  f.svg.addEventListener("pointerleave", off);
+  f.svg.addEventListener("focus", () => { if (f.svg.matches(":focus-visible")) go(i); });
+  f.svg.addEventListener("blur", off);
+  f.svg.addEventListener("keydown", e => {
+    const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: n - 1 }[e.key];
+    if (e.key === "Escape") off();
+    if (to === undefined) return;
+    e.preventDefault();
+    go(to);
+  });
+}
+function table(host, head, rows) {
+  host.replaceChildren();
+  const t = htmlEl("table", "", host);
+  const hr = htmlEl("tr", "", htmlEl("thead", "", t));
+  head.forEach(h => { htmlEl("th", "", hr, h).scope = "col"; });
+  const body = htmlEl("tbody", "", t);
+  rows.forEach(r => { const tr = htmlEl("tr", "", body); r.forEach(c => htmlEl("td", "", tr, c)); });
+}
+
+/* ---- charts ---- */
+function drawAnnual(years) {
+  const last = years.at(-1);
+  const f = frame($("annual"), `Bar chart of yearly electricity consumption, ${years[0].year} to ${last.year}. ${last.year}: ${last.twh.toFixed(1)} TWh.`);
+  const top = Math.ceil(Math.max(...years.map(d => d.twh)) / 20) * 20;
+  const y = v => f.bottom - v / top * (f.bottom - f.top);
+  const step = (f.right - f.left) / years.length;
+  const bw = Math.min(24, step - 2);
+  const cx = i => f.left + step * (i + .5);
+  yAxis(f, Array.from({ length: top / 20 + 1 }, (_, i) => i * 20), y);
+  const bars = years.map((d, i) => {
+    const x = cx(i) - bw / 2, yy = y(d.twh), r = Math.min(4, bw / 2);
+    if (d.year % 5 === 0) svgEl("text", { x: cx(i), y: f.h - 6, "text-anchor": "middle" }, f.svg, d.year);
+    return svgEl("path", {
+      d: `M${x},${f.bottom}V${yy + r}q0,${-r} ${r},${-r}H${x + bw - r}q${r},0 ${r},${r}V${f.bottom}Z`,
+      fill: "var(--series)"
+    }, f.svg);
+  });
+  const li = years.length - 1;
+  svgEl("text", { class: "label", x: Math.min(cx(li), f.right - 12), y: y(last.twh) - 7, "text-anchor": "middle" }, f.svg, last.twh.toFixed(1));
+  const lift = k => bars.forEach((b, i) => b.setAttribute("opacity", k === null || i === k ? 1 : .45));
+  interact(f, years.length, px => Math.floor((px - f.left) / step),
+    i => { lift(i); showTip(f, cx(i), years[i].year, [[years[i].twh.toFixed(1) + " TWh", "consumed", null]]); },
+    () => lift(null));
+}
+
+/* Every year is laid on a leap-year calendar so that dates line up. */
+const slot = d => (Date.UTC(2024, d.month, d.day) - Date.UTC(2024, 0, 1)) / DAY;
+const FEB29 = 59;
+
+function drawDaily(year, days, band, rangeName) {
+  const pts = days.filter(d => d.year === year && !isNaN(d.avg));
+  const f = frame($("daily"), `Line chart of daily electricity consumption in ${year}, compared with the ${rangeName.toLowerCase()}.`);
+  const all = days.filter(d => !isNaN(d.avg)).map(d => d.avg);
+  const lo = Math.floor(Math.min(...all) / 20) * 20, hi = Math.ceil(Math.max(...all) / 20) * 20;
+  const y = v => f.bottom - (v - lo) / (hi - lo) * (f.bottom - f.top);
+  const x = s => f.left + s / 365 * (f.right - f.left);
+  if (band.length) {
+    const p = (b, k) => `${x(b.slot).toFixed(1)},${y(b[k]).toFixed(1)}`;
+    svgEl("path", { d: "M" + band.map(b => p(b, "max")).join("L") + "L" + [...band].reverse().map(b => p(b, "min")).join("L") + "Z", fill: "var(--band)" }, f.svg);
+  }
+  yAxis(f, Array.from({ length: (hi - lo) / 20 + 1 }, (_, i) => lo + i * 20), y);
+  const every = f.w < 480 ? 2 : 1;
+  MONTHS.forEach((m, i) => {
+    if (i % every) return;
+    svgEl("text", { x: x(slot({ month: i, day: 15 })), y: f.h - 6, "text-anchor": "middle" }, f.svg, m);
+  });
+  if (!pts.length) return;
+  svgEl("path", {
+    d: "M" + pts.map(d => `${x(d.slot).toFixed(1)},${y(d.avg).toFixed(1)}`).join("L"),
+    fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round"
+  }, f.svg);
+  const hair = svgEl("line", { y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", visibility: "hidden" }, f.svg);
+  const dot = svgEl("circle", { r: 5, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2 }, f.svg);
+  const place = d => { dot.setAttribute("cx", x(d.slot)); dot.setAttribute("cy", y(d.avg)); };
+  place(pts.at(-1));
+  const bySlot = new Map(band.map(b => [b.slot, b]));
+  interact(f, pts.length,
+    px => {
+      const s = (px - f.left) / (f.right - f.left) * 365;
+      let best = 0;
+      pts.forEach((d, i) => { if (Math.abs(d.slot - s) < Math.abs(pts[best].slot - s)) best = i; });
+      return best;
+    },
+    i => {
+      const d = pts[i], b = bySlot.get(d.slot), px = x(d.slot);
+      hair.setAttribute("x1", px); hair.setAttribute("x2", px); hair.setAttribute("visibility", "visible");
+      place(d);
+      const rows = [[d.avg.toFixed(0) + " GWh", "7-day average", ""]];
+      if (b) rows.push([`${b.min.toFixed(0)}–${b.max.toFixed(0)} GWh`, "other years", "area"]);
+      rows.push([d.gwh.toFixed(0) + " GWh", "on the day", null]);
+      showTip(f, px, dateText(d), rows);
+    },
+    () => { hair.setAttribute("visibility", "hidden"); place(pts.at(-1)); });
+}
+
+const dateText = d => `${d.day} ${MONTHS[d.month]} ${d.year}`;
+
+/* ---- page ---- */
+function start(monthlyRows, dailyRows) {
+  const months = monthlyRows
+    .map(r => ({ year: num(r.Jahr), month: num(r.Monat) - 1, gwh: num(r.Landesverbrauch_GWh) }))
+    .filter(m => m.year && m.gwh > 0)
+    .sort((a, b) => a.year - b.year || a.month - b.month);
+  const days = dailyRows
+    .map(r => {
+      const [y, m, d] = (r.Datum || "").split("-").map(Number);
+      return { year: y, month: m - 1, day: d, t: Date.UTC(y, m - 1, d), gwh: num(r.Landesverbrauch_GWh) };
+    })
+    .filter(d => d.t && d.gwh > 0)
+    .sort((a, b) => a.t - b.t);
+  if (months.length < 24 || !days.length) throw new Error("The source files hold too little data");
+  days.forEach((d, i) => {
+    d.slot = slot(d);
+    const w = days.slice(Math.max(0, i - 6), i + 1);
+    d.avg = w.length === 7 && d.t - w[0].t === 6 * DAY ? sum(w.map(v => v.gwh)) / 7 : NaN;
+  });
+
+  const recent = sum(months.slice(-12).map(m => m.gwh)), before = sum(months.slice(-24, -12).map(m => m.gwh));
+  const a = months.at(-12), b = months.at(-1), pct = (recent / before - 1) * 100;
+  const change = Math.abs(pct) < .05 ? "about the same as" : `${Math.abs(pct).toFixed(1)}% ${pct > 0 ? "more" : "less"} than`;
+  $("hero").textContent = (recent / 1000).toFixed(1) + " TWh";
+  $("hero-note").textContent = `used from ${MONTHS[a.month]} ${a.year} to ${MONTHS[b.month]} ${b.year}, ${change} in the 12 months before`;
+
+  const annual = [...new Set(months.map(m => m.year))]
+    .map(year => ({ year, m: months.filter(v => v.year === year) }))
+    .filter(v => v.m.length === 12)
+    .map(v => ({ year: v.year, twh: sum(v.m.map(m => m.gwh)) / 1000 }));
+  table($("annual-table"), ["Year", "TWh"], [...annual].reverse().map(d => [d.year, d.twh.toFixed(1)]));
+
+  const years = [...new Set(days.map(d => d.year))];
+  [...years].reverse().forEach(y => { htmlEl("option", "", $("year"), y).value = y; });
+
+  let redraw;
+  function pick() {
+    const year = Number($("year").value);
+    const own = days.filter(d => d.year === year);
+    const others = years.filter(y => y !== year);
+    const rangeName = `Range of other years, ${others[0]}–${others.at(-1)}`;
+    const band = [];
+    for (let s = 0; s < 366; s++) {
+      if (s === FEB29) continue;
+      const v = days.filter(d => d.slot === s && d.year !== year && !isNaN(d.avg)).map(d => d.avg);
+      if (v.length) band.push({ slot: s, min: Math.min(...v), max: Math.max(...v) });
+    }
+    const max = own.reduce((p, d) => (d.gwh > p.gwh ? d : p)), min = own.reduce((p, d) => (d.gwh < p.gwh ? d : p));
+    const end = own.at(-1), partial = end.month !== 11 || end.day !== 31;
+    $("tiles").replaceChildren();
+    for (const [label, value, note] of [
+      ["Average day", sum(own.map(d => d.gwh)) / own.length, partial ? `${year}, up to ${end.day} ${MONTHS[end.month]}` : `${year}`],
+      ["Highest day", max.gwh, dateText(max)],
+      ["Lowest day", min.gwh, dateText(min)]
+    ]) {
+      const t = htmlEl("div", "", $("tiles"));
+      htmlEl("p", "muted", t, label);
+      htmlEl("p", "value", t, value.toFixed(0) + " GWh");
+      htmlEl("p", "muted", t, note);
+    }
+    $("daily-title").textContent = `Consumption by day in ${year}`;
+    $("legend-year").textContent = year;
+    $("legend-range").textContent = rangeName;
+    table($("daily-table"), ["Date", "GWh", "7-day average"],
+      [...own].reverse().map(d => [dateText(d), d.gwh.toFixed(0), isNaN(d.avg) ? "–" : d.avg.toFixed(0)]));
+    redraw = () => drawDaily(year, days, band, rangeName);
+    redraw();
+  }
+
+  $("status").hidden = true;
+  $("content").hidden = false;
+  $("year").addEventListener("change", pick);
+  pick();
+  drawAnnual(annual);
+  let width = $("annual").clientWidth;
+  new ResizeObserver(() => {
+    if ($("annual").clientWidth === width) return;
+    width = $("annual").clientWidth;
+    drawAnnual(annual);
+    redraw();
+  }).observe($("annual"));
+}
+
+Promise.all([
+  loadCsv(MONTHLY, ["Jahr", "Monat", "Landesverbrauch_GWh"]),
+  loadCsv(DAILY, ["Datum", "Landesverbrauch_GWh"])
+]).then(([m, d]) => start(m, d)).catch(e => {
+  console.error(e);
+  $("content").hidden = true;
+  $("status").hidden = false;
+  $("status").textContent = "The data could not be loaded from the Swiss Federal Office of Energy. Please reload the page or try again later.";
+});
+</script>
+</body>
+</html>
