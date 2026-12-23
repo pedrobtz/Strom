@@ -11,14 +11,14 @@
   color-scheme: light;
   --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink-2: #666;
   --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
-  --series: #257de0; --band: #dcdcdc;
+  --series: #257de0; --band: #dcdcdc; --forecast: #f47230; --forecast-band: #fde3d6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
     --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.1);
-    --series: #338ced; --band: #3d3d3d;
+    --series: #338ced; --band: #3d3d3d; --forecast: #e76624; --forecast-band: #4a2c1d;
   }
 }
 * { box-sizing: border-box; }
@@ -30,7 +30,9 @@ p { margin: 0; }
 .muted { color: var(--ink-2); font-size: .875rem; }
 .hero { font-size: clamp(3rem, 11vw, 4.5rem); font-weight: 600; line-height: 1.1; letter-spacing: -.02em; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 16px; }
-.filter { display: flex; align-items: center; gap: 8px; margin-top: 40px; }
+.filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 12px; }
+.filter label { display: inline-flex; align-items: center; gap: 8px; }
+.group { font-size: 1.25rem; margin-top: 48px; }
 select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; }
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .tiles .value { font-size: 1.5rem; font-weight: 600; line-height: 1.3; }
@@ -39,6 +41,10 @@ select { font: inherit; color: inherit; background: var(--surface); border: 1px 
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .key { display: inline-block; width: 16px; height: 2px; background: var(--series); border-radius: 1px; }
 .key.area { height: 12px; background: var(--band); border-radius: 2px; }
+.key.forecast { background: var(--forecast); }
+.key.forecast-area { height: 12px; background: var(--forecast-band); border-radius: 2px; }
+.plot.rank { height: 460px; }
+.note { margin-top: 12px; }
 .plot { position: relative; margin-top: 12px; height: 280px; }
 .plot svg { display: block; width: 100%; height: 100%; border-radius: 4px; }
 .plot svg:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible, .scroll:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
@@ -75,7 +81,37 @@ a { color: inherit; }
       <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="annual-table"></div></details>
     </section>
 
-    <div class="filter"><label for="year">Year</label><select id="year"></select></div>
+    <div id="forecast-part" hidden>
+      <h2 class="group">Forecast</h2>
+      <div class="filter"><label>Show <select id="horizon">
+        <option value="daily">Next 14 days, by day</option>
+        <option value="hourly">Next 3 days, by hour</option>
+        <option value="weekly">Next 8 weeks, by week</option>
+      </select></label></div>
+      <section class="card">
+        <h2 id="forecast-title"></h2>
+        <p class="muted" id="forecast-sub"></p>
+        <div class="legend muted">
+          <span><i class="key"></i>Actual</span>
+          <span><i class="key forecast"></i>Forecast</span>
+          <span><i class="key forecast-area"></i>80% range</span>
+        </div>
+        <div class="plot" id="forecast"></div>
+        <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="forecast-table"></div></details>
+      </section>
+      <section class="card">
+        <h2>How good are the forecasts?</h2>
+        <p class="muted" id="score-sub"></p>
+        <div class="tiles" id="score" style="margin-top:16px"></div>
+      </section>
+      <p class="muted note">Every morning a small pretrained model (Chronos-2-small) forecasts from past consumption alone; it knows nothing about weather or public holidays. Each forecast is saved before the period starts and never changed. Forecasts use the grid load from <a href="https://www.energy-charts.info/">energy-charts.info</a> (CC BY 4.0), which is available the same day but runs 4–11% above the official figures on the rest of this page.</p>
+    </div>
+
+    <h2 class="group">Explore by area and year</h2>
+    <div class="filter">
+      <label>Area <select id="area"><option value="CH">Switzerland</option></select></label>
+      <label>Year <select id="year"></select></label>
+    </div>
 
     <section class="card tiles" id="tiles"></section>
 
@@ -89,11 +125,25 @@ a { color: inherit; }
       <div class="plot" id="daily"></div>
       <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="daily-table"></div></details>
     </section>
+
+    <section class="card">
+      <h2 id="monthly-title"></h2>
+      <p class="muted">Gigawatt-hours (GWh), complete months only</p>
+      <div class="plot" id="monthly"></div>
+      <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="monthly-table"></div></details>
+    </section>
+
+    <section class="card" id="rank-card" hidden>
+      <h2 id="rank-title"></h2>
+      <p class="muted">Gigawatt-hours (GWh). Select a bar to explore that area.</p>
+      <div class="plot rank" id="rank"></div>
+      <p class="muted note">Swissgrid publishes some cantons only as a group. Figures include electricity used to pump water into reservoirs, which is why Glarus is high for its size. About 5% of national consumption is not assigned to a canton here.</p>
+    </section>
   </div>
 
   <footer class="muted">
     <p>National consumption (<span lang="de">Landesverbrauch</span>): what consumers use plus grid losses. The yearly and daily figures come from separate datasets, so their totals differ by a few percent. Recent figures are provisional.</p>
-    <p>Source: Swiss Federal Office of Energy, <a href="https://www.bfe-ogd.ch/ogd35/ogd35_schweizerische_elektrizitaetsbilanz_monatswerte.csv">monthly balance</a> and <a href="https://www.bfe-ogd.ch/ogd103/ogd103_stromverbrauch_swissgrid_lv_und_endv.csv">daily consumption (Swissgrid)</a>. <a href="https://github.com/pedrobtz/Strom">Code on GitHub</a>.</p>
+    <p>Source: Swiss Federal Office of Energy, <a href="https://www.bfe-ogd.ch/ogd35/ogd35_schweizerische_elektrizitaetsbilanz_monatswerte.csv">monthly balance</a> and <a href="https://www.bfe-ogd.ch/ogd103/ogd103_stromverbrauch_swissgrid_lv_und_endv.csv">daily consumption (Swissgrid)</a>. Cantons: <a href="https://www.swissgrid.ch/en/home/operation/grid-data/generation.html">Swissgrid energy statistic</a>. <a href="https://github.com/pedrobtz/Strom">Code on GitHub</a>.</p>
   </footer>
 </main>
 
@@ -101,10 +151,17 @@ a { color: inherit; }
 "use strict";
 const MONTHLY = "https://www.bfe-ogd.ch/ogd35/ogd35_schweizerische_elektrizitaetsbilanz_monatswerte.csv";
 const DAILY = "https://www.bfe-ogd.ch/ogd103/ogd103_stromverbrauch_swissgrid_lv_und_endv.csv";
+const AREAS = {
+  "AG": "Aargau", "AI+AR": "Appenzell (AI, AR)", "BE+JU": "Bern, Jura", "BL+BS": "Basel (BL, BS)", "FR": "Fribourg",
+  "GE+VD": "Geneva, Vaud", "GL": "Glarus", "GR": "Graubünden", "LU": "Lucerne", "NE": "Neuchâtel",
+  "NW+OW+UR": "Nidwalden, Obwalden, Uri", "SG": "St. Gallen", "SH+ZH": "Zurich, Schaffhausen", "SO": "Solothurn",
+  "SZ+ZG": "Schwyz, Zug", "TG": "Thurgau", "TI": "Ticino", "VS": "Valais"
+};
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAY = 864e5;
 const $ = id => document.getElementById(id);
 const sum = a => a.reduce((x, y) => x + y, 0);
+const fmt = (v, digits = 0) => v.toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const num = s => (s === undefined || s.trim() === "" ? NaN : Number(s));
 
 async function loadCsv(url, required) {
@@ -134,19 +191,31 @@ function htmlEl(tag, cls, parent, text) {
   if (parent) parent.append(e);
   return e;
 }
-function frame(host, label) {
+function frame(host, label, left = 44) {
   host.replaceChildren();
   const w = host.clientWidth, h = host.clientHeight;
   const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": label, tabindex: 0 }, host);
   const tip = htmlEl("div", "tip", host);
   tip.hidden = true;
-  return { svg, tip, w, h, left: 34, right: w - 16, top: 22, bottom: h - 24 };
+  return { svg, tip, w, h, left, right: w - 16, top: 22, bottom: h - 24 };
 }
 function yAxis(f, ticks, y) {
   ticks.forEach((t, i) => {
-    svgEl("line", { x1: f.left, x2: f.right, y1: y(t), y2: y(t), stroke: i ? "var(--grid)" : "var(--axis)" }, f.svg);
-    svgEl("text", { x: f.left - 8, y: y(t) + 4, "text-anchor": "end" }, f.svg, t);
+    const v = Number(t.replace(/,/g, ""));
+    svgEl("line", { x1: f.left, x2: f.right, y1: y(v), y2: y(v), stroke: i ? "var(--grid)" : "var(--axis)" }, f.svg);
+    svgEl("text", { x: f.left - 8, y: y(v) + 4, "text-anchor": "end" }, f.svg, t);
   });
+}
+function niceStep(span, count = 6) {
+  const raw = span / count, p = 10 ** Math.floor(Math.log10(raw));
+  return p * [1, 2, 5, 10].find(m => m * p >= raw);
+}
+/* Axis from round number to round number; ticks as numbers. */
+function scale(min, max) {
+  const step = niceStep(max - min || 1), lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+  const digits = Math.max(0, -Math.floor(Math.log10(step)));
+  const n = Math.round((hi - lo) / step);
+  return { lo, hi, ticks: Array.from({ length: n + 1 }, (_, i) => fmt(lo + i * step, digits)), step };
 }
 /* rows: [value, label, key class]; key class null = no key */
 function showTip(f, x, title, rows) {
@@ -192,47 +261,119 @@ function table(host, head, rows) {
 }
 
 /* ---- charts ---- */
-function drawAnnual(years) {
-  const last = years.at(-1);
-  const f = frame($("annual"), `Bar chart of yearly electricity consumption, ${years[0].year} to ${last.year}. ${last.year}: ${last.twh.toFixed(1)} TWh.`);
-  const top = Math.ceil(Math.max(...years.map(d => d.twh)) / 20) * 20;
-  const y = v => f.bottom - v / top * (f.bottom - f.top);
-  const step = (f.right - f.left) / years.length;
+/* items: { label, title, value }; every k-th label is written under its column. */
+function drawColumns(host, items, name, unit, digits, showLabel) {
+  const f = frame(host, name);
+  if (!items.length) return;
+  const { hi, ticks } = scale(0, Math.max(...items.map(d => d.value)));
+  const y = v => f.bottom - v / hi * (f.bottom - f.top);
+  const step = (f.right - f.left) / items.length;
   const bw = Math.min(24, step - 2);
   const cx = i => f.left + step * (i + .5);
-  yAxis(f, Array.from({ length: top / 20 + 1 }, (_, i) => i * 20), y);
-  const bars = years.map((d, i) => {
-    const x = cx(i) - bw / 2, yy = y(d.twh), r = Math.min(4, bw / 2);
-    if (d.year % 5 === 0) svgEl("text", { x: cx(i), y: f.h - 6, "text-anchor": "middle" }, f.svg, d.year);
+  yAxis(f, ticks, y);
+  const bars = items.map((d, i) => {
+    const x = cx(i) - bw / 2, yy = y(d.value), r = Math.min(4, bw / 2);
+    if (showLabel(d, i)) svgEl("text", { x: cx(i), y: f.h - 6, "text-anchor": "middle" }, f.svg, d.label);
     return svgEl("path", {
       d: `M${x},${f.bottom}V${yy + r}q0,${-r} ${r},${-r}H${x + bw - r}q${r},0 ${r},${r}V${f.bottom}Z`,
       fill: "var(--series)"
     }, f.svg);
   });
-  const li = years.length - 1;
-  svgEl("text", { class: "label", x: Math.min(cx(li), f.right - 12), y: y(last.twh) - 7, "text-anchor": "middle" }, f.svg, last.twh.toFixed(1));
+  const li = items.length - 1, last = items[li];
+  svgEl("text", { class: "label", x: Math.min(cx(li), f.right - 12), y: y(last.value) - 7, "text-anchor": "middle" }, f.svg, fmt(last.value, digits));
   const lift = k => bars.forEach((b, i) => b.setAttribute("opacity", k === null || i === k ? 1 : .45));
-  interact(f, years.length, px => Math.floor((px - f.left) / step),
-    i => { lift(i); showTip(f, cx(i), years[i].year, [[years[i].twh.toFixed(1) + " TWh", "consumed", null]]); },
+  interact(f, items.length, px => Math.floor((px - f.left) / step),
+    i => { lift(i); showTip(f, cx(i), items[i].title, [[fmt(items[i].value, digits) + " " + unit, "consumed", null]]); },
     () => lift(null));
+}
+
+function drawRank(items, selected, choose) {
+  const wide = $("rank").clientWidth >= 520;
+  const f = frame($("rank"), "Bar chart of consumption by area. " + items.map(d => `${AREAS[d.area]} ${fmt(d.value)}`).join(", "), wide ? 178 : 82);
+  f.svg.removeAttribute("tabindex");
+  const row = f.h / items.length, max = items[0].value, right = f.w - 56;
+  items.forEach((d, i) => {
+    const y = i * row, bh = Math.min(16, row - 6), w = Math.max(4, d.value / max * (right - f.left)), top = y + (row - bh) / 2;
+    const g = svgEl("g", { opacity: selected === "CH" || selected === d.area ? 1 : .45, style: "cursor:pointer" }, f.svg);
+    svgEl("title", {}, g, AREAS[d.area]);
+    svgEl("rect", { x: 0, y, width: f.w, height: row, fill: "transparent" }, g);
+    svgEl("text", { x: f.left - 8, y: y + row / 2 + 4, "text-anchor": "end" }, g, wide ? AREAS[d.area] : d.area);
+    svgEl("path", { d: `M${f.left},${top}h${w - 4}q4,0 4,4v${bh - 8}q0,4 -4,4h${4 - w}Z`, fill: "var(--series)" }, g);
+    svgEl("text", { class: "label", x: f.left + w + 6, y: y + row / 2 + 4 }, g, fmt(d.value));
+    g.addEventListener("click", () => choose(d.area));
+  });
+}
+
+/* One line for what happened, one with a range for what was forecast. */
+function drawForecast(kind, data) {
+  const hourly = kind === "hourly", digits = hourly ? 0 : 1, unit = hourly ? "MW" : "GWh";
+  const at = new Map();
+  const point = key => at.get(key) || at.set(key, { t: Date.parse(key.length > 10 ? key : key + "T00:00Z") }).get(key);
+  data.actual.forEach(([k, v]) => { point(k).actual = v; });
+  for (const [k, lo, mid, hi] of [...data.past, ...data.forecast]) Object.assign(point(k), { lo, mid, hi });
+  const pts = [...at.values()].sort((a, b) => a.t - b.t);
+  const f = frame($("forecast"), `Line chart of actual and forecast electricity load, ${kind}.`, 50);
+  const values = pts.flatMap(p => [p.actual, p.lo, p.hi]).filter(v => v !== undefined);
+  const { lo, hi, ticks } = scale(Math.min(...values), Math.max(...values));
+  const t0 = pts[0].t, t1 = pts.at(-1).t;
+  const x = t => f.left + (t - t0) / (t1 - t0) * (f.right - f.left);
+  const y = v => f.bottom - (v - lo) / (hi - lo) * (f.bottom - f.top);
+  const zone = hourly ? "Europe/Zurich" : "UTC";
+  const show = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...o }).format(t);
+  /* Break lines where a period is missing. */
+  const gap = { hourly: 36e5, daily: DAY, weekly: 7 * DAY }[kind] * 1.5;
+  const runs = has => pts.filter(has).reduce((r, p) => {
+    if (r.length && p.t - r.at(-1).at(-1).t < gap) r.at(-1).push(p); else r.push([p]);
+    return r;
+  }, []);
+  const path = (ps, k) => ps.map(p => `${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`);
+  for (const r of runs(p => p.mid !== undefined)) svgEl("path", { d: "M" + path(r, "hi").join("L") + "L" + path(r, "lo").reverse().join("L") + "Z", fill: "var(--forecast-band)" }, f.svg);
+  yAxis(f, ticks, y);
+  const line = (k, color) => {
+    for (const r of runs(p => p[k] !== undefined)) svgEl("path", { d: "M" + path(r, k).join("L"), fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
+  };
+  line("mid", "var(--forecast)");
+  line("actual", "var(--series)");
+  const marks = pts.filter(p => !hourly || show(p.t, { hour: "2-digit", hourCycle: "h23" }) === "00");
+  const every = Math.ceil(marks.length / Math.max(2, Math.floor((f.right - f.left) / 74)));
+  marks.forEach((p, i) => {
+    if (i % every === 0 && x(p.t) < f.right - 8) svgEl("text", { x: x(p.t), y: f.h - 6, "text-anchor": i ? "middle" : hourly ? "middle" : "start" }, f.svg, show(p.t, { day: "numeric", month: "short" }));
+  });
+  const title = p => hourly
+    ? show(p.t, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    : (kind === "weekly" ? "Week from " : "") + show(p.t, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  const hair = svgEl("line", { y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", visibility: "hidden" }, f.svg);
+  interact(f, pts.length,
+    px => pts.reduce((b, p, i) => (Math.abs(x(p.t) - px) < Math.abs(x(pts[b].t) - px) ? i : b), 0),
+    i => {
+      const p = pts[i], rows = [];
+      if (p.actual !== undefined) rows.push([`${fmt(p.actual, digits)} ${unit}`, "actual", ""]);
+      if (p.mid !== undefined) rows.push([`${fmt(p.mid, digits)} ${unit}`, "forecast", "forecast"], [`${fmt(p.lo, digits)}–${fmt(p.hi, digits)}`, "80% range", "forecast-area"]);
+      hair.setAttribute("x1", x(p.t)); hair.setAttribute("x2", x(p.t)); hair.setAttribute("visibility", "visible");
+      showTip(f, x(p.t), title(p), rows);
+    },
+    () => hair.setAttribute("visibility", "hidden"));
+  const cell = v => (v === undefined ? "–" : fmt(v, digits));
+  table($("forecast-table"), [kind === "weekly" ? "Week" : "Time", `Actual (${unit})`, "Forecast", "80% range"],
+    [...pts].reverse().map(p => [title(p), cell(p.actual), cell(p.mid), p.mid === undefined ? "–" : `${cell(p.lo)}–${cell(p.hi)}`]));
 }
 
 /* Every year is laid on a leap-year calendar so that dates line up. */
 const slot = d => (Date.UTC(2024, d.month, d.day) - Date.UTC(2024, 0, 1)) / DAY;
 const FEB29 = 59;
 
-function drawDaily(year, days, band, rangeName) {
+function drawDaily(year, days, band, rangeName, digits) {
   const pts = days.filter(d => d.year === year && !isNaN(d.avg));
   const f = frame($("daily"), `Line chart of daily electricity consumption in ${year}, compared with the ${rangeName.toLowerCase()}.`);
   const all = days.filter(d => !isNaN(d.avg)).map(d => d.avg);
-  const lo = Math.floor(Math.min(...all) / 20) * 20, hi = Math.ceil(Math.max(...all) / 20) * 20;
+  const { lo, hi, ticks } = scale(Math.min(...all), Math.max(...all));
   const y = v => f.bottom - (v - lo) / (hi - lo) * (f.bottom - f.top);
   const x = s => f.left + s / 365 * (f.right - f.left);
   if (band.length) {
     const p = (b, k) => `${x(b.slot).toFixed(1)},${y(b[k]).toFixed(1)}`;
     svgEl("path", { d: "M" + band.map(b => p(b, "max")).join("L") + "L" + [...band].reverse().map(b => p(b, "min")).join("L") + "Z", fill: "var(--band)" }, f.svg);
   }
-  yAxis(f, Array.from({ length: (hi - lo) / 20 + 1 }, (_, i) => lo + i * 20), y);
+  yAxis(f, ticks, y);
   const every = f.w < 480 ? 2 : 1;
   MONTHS.forEach((m, i) => {
     if (i % every) return;
@@ -259,9 +400,9 @@ function drawDaily(year, days, band, rangeName) {
       const d = pts[i], b = bySlot.get(d.slot), px = x(d.slot);
       hair.setAttribute("x1", px); hair.setAttribute("x2", px); hair.setAttribute("visibility", "visible");
       place(d);
-      const rows = [[d.avg.toFixed(0) + " GWh", "7-day average", ""]];
-      if (b) rows.push([`${b.min.toFixed(0)}–${b.max.toFixed(0)} GWh`, "other years", "area"]);
-      rows.push([d.gwh.toFixed(0) + " GWh", "on the day", null]);
+      const rows = [[fmt(d.avg, digits) + " GWh", "7-day average", ""]];
+      if (b) rows.push([`${fmt(b.min, digits)}–${fmt(b.max, digits)} GWh`, "other years", "area"]);
+      rows.push([fmt(d.gwh, digits) + " GWh", "on the day", null]);
       showTip(f, px, dateText(d), rows);
     },
     () => { hair.setAttribute("visibility", "hidden"); place(pts.at(-1)); });
@@ -270,24 +411,61 @@ function drawDaily(year, days, band, rangeName) {
 const dateText = d => `${d.day} ${MONTHS[d.month]} ${d.year}`;
 
 /* ---- page ---- */
-function start(monthlyRows, dailyRows) {
-  const months = monthlyRows
-    .map(r => ({ year: num(r.Jahr), month: num(r.Monat) - 1, gwh: num(r.Landesverbrauch_GWh) }))
-    .filter(m => m.year && m.gwh > 0)
-    .sort((a, b) => a.year - b.year || a.month - b.month);
-  const days = dailyRows
+function toDays(rows, column) {
+  const days = rows
     .map(r => {
-      const [y, m, d] = (r.Datum || "").split("-").map(Number);
-      return { year: y, month: m - 1, day: d, t: Date.UTC(y, m - 1, d), gwh: num(r.Landesverbrauch_GWh) };
+      const [y, m, d] = (r.Datum || r.date || "").split("-").map(Number);
+      return { year: y, month: m - 1, day: d, t: Date.UTC(y, m - 1, d), gwh: num(r[column]) };
     })
     .filter(d => d.t && d.gwh > 0)
     .sort((a, b) => a.t - b.t);
-  if (months.length < 24 || !days.length) throw new Error("The source files hold too little data");
   days.forEach((d, i) => {
     d.slot = slot(d);
     const w = days.slice(Math.max(0, i - 6), i + 1);
     d.avg = w.length === 7 && d.t - w[0].t === 6 * DAY ? sum(w.map(v => v.gwh)) / 7 : NaN;
   });
+  return days;
+}
+function tile(host, label, value, note) {
+  const t = htmlEl("div", "", host);
+  htmlEl("p", "muted", t, label);
+  htmlEl("p", "value", t, value);
+  htmlEl("p", "muted", t, note);
+}
+const redraws = {};
+function draw(name, fn) { redraws[name] = fn; fn(); }
+
+function startForecast(live, test) {
+  function pick() {
+    const kind = $("horizon").value, data = live[kind];
+    const names = { hourly: "hour", daily: "day", weekly: "week" };
+    $("forecast-title").textContent = `Load by ${names[kind]}, actual and forecast`;
+    $("forecast-sub").textContent = (kind === "hourly" ? "Megawatts (MW), Swiss time." : `Gigawatt-hours (GWh) per ${names[kind]}.`)
+      + ` Forecast made on ${new Date(data.made.replace("Z", ":00Z")).toLocaleString("en-GB", { timeZone: "Europe/Zurich", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}. The axis does not start at zero.`;
+    const s = data.score || test[kind];
+    const period = kind === "weekly" ? "12 months" : "90 days";
+    $("score-sub").textContent = data.score
+      ? `Forecasts of the last ${period}, compared with what happened`
+      : "No saved forecast can be checked yet. Until then, this shows a test of the same method on the past 12 months.";
+    $("score").replaceChildren();
+    const rival = kind === "weekly" ? "using the same week last year" : "repeating last week";
+    tile($("score"), "Average error", s.error.toFixed(1) + "%", `${s.baseline_error.toFixed(1)}% when ${rival}`);
+    tile($("score"), "Actual inside the range", s.inside + "%", "should be about 80%");
+    tile($("score"), data.score ? "Forecasts checked" : "Forecasts tested", fmt(s.checked), `each for one ${names[kind]}`);
+    draw("forecast", () => drawForecast(kind, data));
+  }
+  $("forecast-part").hidden = false;
+  $("horizon").addEventListener("change", pick);
+  pick();
+}
+
+function start(monthlyRows, dailyRows, cantonRows, live, test) {
+  const months = monthlyRows
+    .map(r => ({ year: num(r.Jahr), month: num(r.Monat) - 1, gwh: num(r.Landesverbrauch_GWh) }))
+    .filter(m => m.year && m.gwh > 0)
+    .sort((a, b) => a.year - b.year || a.month - b.month);
+  const series = { CH: toDays(dailyRows, "Landesverbrauch_GWh") };
+  if (months.length < 24 || !series.CH.length) throw new Error("The source files hold too little data");
 
   const recent = sum(months.slice(-12).map(m => m.gwh)), before = sum(months.slice(-24, -12).map(m => m.gwh));
   const a = months.at(-12), b = months.at(-1), pct = (recent / before - 1) * 100;
@@ -298,16 +476,25 @@ function start(monthlyRows, dailyRows) {
   const annual = [...new Set(months.map(m => m.year))]
     .map(year => ({ year, m: months.filter(v => v.year === year) }))
     .filter(v => v.m.length === 12)
-    .map(v => ({ year: v.year, twh: sum(v.m.map(m => m.gwh)) / 1000 }));
-  table($("annual-table"), ["Year", "TWh"], [...annual].reverse().map(d => [d.year, d.twh.toFixed(1)]));
+    .map(v => ({ label: v.year, title: v.year, value: sum(v.m.map(m => m.gwh)) / 1000 }));
+  table($("annual-table"), ["Year", "TWh"], [...annual].reverse().map(d => [d.label, d.value.toFixed(1)]));
 
-  const years = [...new Set(days.map(d => d.year))];
-  [...years].reverse().forEach(y => { htmlEl("option", "", $("year"), y).value = y; });
+  if (cantonRows) {
+    for (const [code, name] of Object.entries(AREAS).sort((p, q) => p[1].localeCompare(q[1]))) htmlEl("option", "", $("area"), name).value = code;
+  }
 
-  let redraw;
   function pick() {
-    const year = Number($("year").value);
+    const area = $("area").value, name = area === "CH" ? "Switzerland" : AREAS[area];
+    const days = series[area] ||= toDays(cantonRows, area);
+    const years = [...new Set(days.map(d => d.year))];
+    const wanted = Number($("year").value);
+    const year = years.includes(wanted) ? wanted : years.at(-1);
+    $("year").replaceChildren();
+    [...years].reverse().forEach(y => { htmlEl("option", "", $("year"), y).value = y; });
+    $("year").value = year;
+
     const own = days.filter(d => d.year === year);
+    const digits = sum(own.map(d => d.gwh)) / own.length < 50 ? 1 : 0;
     const others = years.filter(y => y !== year);
     const rangeName = `Range of other years, ${others[0]}–${others.at(-1)}`;
     const band = [];
@@ -318,44 +505,66 @@ function start(monthlyRows, dailyRows) {
     }
     const max = own.reduce((p, d) => (d.gwh > p.gwh ? d : p)), min = own.reduce((p, d) => (d.gwh < p.gwh ? d : p));
     const end = own.at(-1), partial = end.month !== 11 || end.day !== 31;
+    const until = partial ? `, up to ${end.day} ${MONTHS[end.month]}` : "";
     $("tiles").replaceChildren();
-    for (const [label, value, note] of [
-      ["Average day", sum(own.map(d => d.gwh)) / own.length, partial ? `${year}, up to ${end.day} ${MONTHS[end.month]}` : `${year}`],
-      ["Highest day", max.gwh, dateText(max)],
-      ["Lowest day", min.gwh, dateText(min)]
-    ]) {
-      const t = htmlEl("div", "", $("tiles"));
-      htmlEl("p", "muted", t, label);
-      htmlEl("p", "value", t, value.toFixed(0) + " GWh");
-      htmlEl("p", "muted", t, note);
-    }
-    $("daily-title").textContent = `Consumption by day in ${year}`;
+    tile($("tiles"), "Average day", fmt(sum(own.map(d => d.gwh)) / own.length, digits) + " GWh", year + until);
+    tile($("tiles"), "Highest day", fmt(max.gwh, digits) + " GWh", dateText(max));
+    tile($("tiles"), "Lowest day", fmt(min.gwh, digits) + " GWh", dateText(min));
+
+    $("daily-title").textContent = `${name}: consumption by day in ${year}`;
     $("legend-year").textContent = year;
     $("legend-range").textContent = rangeName;
     table($("daily-table"), ["Date", "GWh", "7-day average"],
-      [...own].reverse().map(d => [dateText(d), d.gwh.toFixed(0), isNaN(d.avg) ? "–" : d.avg.toFixed(0)]));
-    redraw = () => drawDaily(year, days, band, rangeName);
-    redraw();
+      [...own].reverse().map(d => [dateText(d), fmt(d.gwh, digits), isNaN(d.avg) ? "–" : fmt(d.avg, digits)]));
+    draw("daily", () => drawDaily(year, days, band, rangeName, digits));
+
+    const monthly = MONTHS.map((m, i) => ({ label: m, title: `${m} ${year}`, d: own.filter(d => d.month === i), n: new Date(Date.UTC(year, i + 1, 0)).getUTCDate() }))
+      .filter(m => m.d.length === m.n)
+      .map(m => ({ ...m, value: sum(m.d.map(d => d.gwh)) }));
+    $("monthly-title").textContent = `${name}: consumption by month in ${year}`;
+    table($("monthly-table"), ["Month", "GWh"], monthly.map(m => [m.title, fmt(m.value)]));
+    draw("monthly", () => drawColumns($("monthly"), monthly, `Column chart of monthly consumption in ${year}, ${name}.`, "GWh", 0, (d, i) => $("monthly").clientWidth > 480 || i % 2 === 0));
+
+    if (cantonRows) {
+      const rows = cantonRows.filter(r => r.date.startsWith(String(year)));
+      const rank = Object.keys(AREAS).map(code => ({ area: code, value: sum(rows.map(r => num(r[code]))) })).sort((p, q) => q.value - p.value);
+      const last = rows.at(-1).date;
+      $("rank-card").hidden = false;
+      $("rank-title").textContent = `Consumption by canton in ${year}` + (last.endsWith("12-31") ? "" : `, up to ${Number(last.slice(8))} ${MONTHS[last.slice(5, 7) - 1]}`);
+      draw("rank", () => drawRank(rank, area, code => { $("area").value = code; pick(); }));
+    }
   }
 
   $("status").hidden = true;
   $("content").hidden = false;
+  draw("annual", () => drawColumns($("annual"), annual, `Column chart of yearly electricity consumption in terawatt-hours, ${annual[0].label} to ${annual.at(-1).label}.`, "TWh", 1, d => d.label % 5 === 0));
+  if (live && test) startForecast(live, test);
+  $("area").addEventListener("change", pick);
   $("year").addEventListener("change", pick);
   pick();
-  drawAnnual(annual);
   let width = $("annual").clientWidth;
   new ResizeObserver(() => {
     if ($("annual").clientWidth === width) return;
     width = $("annual").clientWidth;
-    drawAnnual(annual);
-    redraw();
+    Object.values(redraws).forEach(fn => fn());
   }).observe($("annual"));
 }
 
+async function loadJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return res.json();
+}
+/* The page still works without the forecast or the cantons. */
+const optional = promise => promise.catch(e => { console.error(e); return null; });
+
 Promise.all([
   loadCsv(MONTHLY, ["Jahr", "Monat", "Landesverbrauch_GWh"]),
-  loadCsv(DAILY, ["Datum", "Landesverbrauch_GWh"])
-]).then(([m, d]) => start(m, d)).catch(e => {
+  loadCsv(DAILY, ["Datum", "Landesverbrauch_GWh"]),
+  optional(loadCsv("data/cantons.csv", ["date", ...Object.keys(AREAS)])),
+  optional(loadJson("data/forecast.json")),
+  optional(loadJson("data/backtest.json"))
+]).then(all => start(...all)).catch(e => {
   console.error(e);
   $("content").hidden = true;
   $("status").hidden = false;
