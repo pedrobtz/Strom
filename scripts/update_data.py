@@ -25,6 +25,10 @@ DATA = Path(__file__).resolve().parent.parent / "data"
 PLAUSIBLE_MW = (2_500, 13_500)
 
 
+class SourceDown(Exception):
+    """The API did not answer properly, which it usually does again later."""
+
+
 def get_json(url, tries=5):
     request = urllib.request.Request(url, headers={"User-Agent": "strom-data-updater"})
     for attempt in range(tries):
@@ -34,8 +38,10 @@ def get_json(url, tries=5):
         except (urllib.error.URLError, TimeoutError) as error:
             code = getattr(error, "code", None)
             permanent = code is not None and code != 429 and code < 500
-            if permanent or attempt == tries - 1:
+            if permanent:
                 raise
+            if attempt == tries - 1:
+                raise SourceDown(str(error)) from error
             time.sleep(15 * 2**attempt)
 
 
@@ -94,7 +100,14 @@ def main():
     for i, (start, end) in enumerate(spans):
         if i:
             time.sleep(3)
-        hours = fetch_hours(start, end)
+        try:
+            hours = fetch_hours(start, end)
+        except SourceDown as error:
+            if args.since:
+                raise
+            # Not fatal: forecast.py works from the data we have and fails if it is too old.
+            print(f"::warning::energy-charts.info is unavailable ({error}); keeping the existing data")
+            return
         if not hours:
             raise ValueError(f"No load values for {start} to {end}")
         save(hours)

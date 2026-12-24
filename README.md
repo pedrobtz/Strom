@@ -5,7 +5,8 @@ that is scored in public: <https://pedrobtz.github.io/Strom/>
 
 `index.html` is a static page with no build step. A GitHub Action
 ([update.yml](.github/workflows/update.yml)) refreshes the files in `data/` every
-morning.
+morning, and again in the afternoon in case a source was down. If the hourly load
+cannot be fetched, the forecast uses the data already saved, up to five days old.
 
 ## Data
 
