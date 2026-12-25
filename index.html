@@ -356,12 +356,14 @@ function startForecast(live, test, board, entries) {
     shown = i === last ? null : origin.made;
     slider.setAttribute("aria-valuetext", madeText(origin));
     $("origin-date").textContent = madeText(origin);
-    $("origin-kind").textContent = (i === last ? "Latest forecast. " : "") + (origin.saved
+    $("origin-kind").textContent = (i === last ? "Latest forecast. " : "") + (origin.update
+      ? "Updated after newer data arrived. Not scored: the forecast before it counts."
+      : origin.saved
       ? "Saved at that time and not changed since."
       : "Reconstructed: the same model, run later on the data available at that time.");
     const done = forecastPoints(kind, data, origin).filter(p => p.scored && p.actual !== undefined);
     const begun = origin.started ?? 0, due = origin.p50.length - begun;
-    if (begun) $("origin-kind").textContent += ` The first ${begun === 1 ? names[kind] : `${begun} ${names[kind]}s`} had already started by then and ${begun === 1 ? "is" : "are"} not scored.`;
+    if (begun && !origin.update) $("origin-kind").textContent += ` The first ${begun === 1 ? names[kind] : `${begun} ${names[kind]}s`} had already started by then and ${begun === 1 ? "is" : "are"} not scored.`;
     const error = 100 * sum(done.map(p => Math.abs(p.mid - p.actual) / p.actual)) / done.length;
     const inside = done.filter(p => p.actual >= p.lo && p.actual <= p.hi).length;
     $("origin-result").textContent = done.length
