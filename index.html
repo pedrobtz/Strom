@@ -55,6 +55,29 @@ table { border-collapse: collapse; width: 100%; font-size: .875rem; font-variant
 th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--grid); }
 th { position: sticky; top: 0; background: var(--surface); font-weight: 600; }
 th:first-child, td:first-child { text-align: left; }
+#leaderboard .filter { justify-content: space-between; margin-top: 0; }
+#board { overflow-x: auto; margin-top: 10px; }
+#board table { font-size: 1rem; }
+#board th { position: static; }
+#board thead th { font-size: .8125rem; color: var(--ink-2); vertical-align: bottom; }
+#board th, #board td { padding: 9px 8px; vertical-align: top; }
+#board th:first-child { width: 1%; }
+#board th:nth-child(2), #board td:nth-child(2) { text-align: left; }
+#board tr.shown td:first-child { box-shadow: inset 3px 0 var(--forecast); }
+#board td span { display: block; }
+button.name { border: 0; background: none; padding: 0; font-size: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; }
+tr.shown button.name { text-decoration: none; }
+#verdict { margin-top: 12px; }
+dl { margin: 8px 0 0; }
+dt { font-weight: 600; }
+dd { margin: 0 0 6px; }
+@media (max-width: 480px) {
+  .card { padding: 16px 12px; }
+  #board table { font-size: .875rem; }
+  #board thead th { font-size: .75rem; }
+  #board th, #board td { padding: 8px 4px; }
+  #board td span { display: none; }
+}
 footer { margin-top: 32px; }
 footer p + p { margin-top: 8px; }
 a { color: inherit; }
@@ -70,7 +93,8 @@ a { color: inherit; }
       <option value="daily">Next 14 days, by day</option>
       <option value="hourly">Next 3 days, by hour</option>
       <option value="weekly">Next 8 weeks, by week</option>
-    </select></label></div>
+    </select></label>
+    <label>Model <select id="model"></select></label></div>
     <section class="card">
       <h2 id="forecast-title"></h2>
       <p class="muted" id="forecast-sub"></p>
@@ -92,9 +116,27 @@ a { color: inherit; }
       </div>
       <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="forecast-table"></div></details>
     </section>
+    <section class="card" id="leaderboard">
+      <div class="filter">
+        <h2>Leaderboard</h2>
+        <label class="muted">Results <select id="source">
+          <option value="live">Live</option>
+          <option value="simulated">Simulated</option>
+        </select></label>
+      </div>
+      <p class="muted" id="board-sub"></p>
+      <div id="board"></div>
+      <p id="verdict"></p>
+      <details><summary>How to read it</summary><dl class="muted">
+        <dt>Better than last week</dt><dd>Decides the ranking. How much a model improves on repeating last week, judging its forecast and its 80% range together (pinball loss).</dd>
+        <dt>Average error</dt><dd>How far the middle forecast was off.</dd>
+        <dt>Inside 80% range</dt><dd>How often the actual value fell in the range. The ideal is 80%.</dd>
+        <dt>Live and simulated</dt><dd>Live results count only forecasts saved before the period started. Simulated results repeat past days with the data that would have been available then. Live results decide the top model once enough have been scored.</dd>
+      </dl></details>
+    </section>
   </div>
   <footer class="muted">
-    <p>Every morning a small pretrained model (Chronos-2-small) forecasts from past consumption alone; it knows nothing about weather or public holidays. Each forecast is saved before the period starts and never changed. Reconstructed forecasts, for mornings before 23 December 2026, are only for looking back and never count in the score.</p>
+    <p>Every day all models forecast at the same moment from past consumption alone; none of them sees the weather. Each forecast is saved before the period starts and never changed. Reconstructed forecasts are only for looking back and never count in the live results. <a href="benchmark/">How the models work, and a 12-month test</a>.</p>
     <p>Data: Swiss grid load from <a href="https://www.energy-charts.info/">energy-charts.info</a> (CC BY 4.0). <a href="https://github.com/pedrobtz/Strom">Code on GitHub</a>.</p>
   </footer>
 </main>
@@ -266,20 +308,42 @@ function drawForecast(kind, data, origin) {
 
 const madeText = o => new Date(stamp(o.made)).toLocaleString("en-GB", { timeZone: "Europe/Zurich", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
-function startForecast(live, test) {
+const MODELS = {
+  chronos: ["Chronos-2-small", "Pretrained foundation model"],
+  gam: ["GAM", "Smooth curves for hour, type of day and season"],
+  lightgbm: ["LightGBM", "Boosted trees"],
+  average: ["Average of the three", "Mean of Chronos, GAM and LightGBM"],
+  naive: ["Same as last week", "The bar to beat"],
+};
+const dayText = key => new Date(stamp(key)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+
+/* board and entries may be null: the page then shows the live model only. */
+function startForecast(live, test, board, entries) {
+  /* Live results decide the ranking once there are enough of them. */
+  const bestSource = kind => (board?.live[kind]?.ranked ? "live" : "simulated");
+  const ranking = kind => (board && entries && board[bestSource(kind)][kind]?.table.map(row => row.model)) || ["chronos"];
+  const originsOf = (kind, model) => (model === "chronos" ? live[kind].origins : entries[kind][model]);
+  const dayOf = (kind, model) => originsOf(kind, model).at(-1)?.made.slice(0, 10) ?? "";
+  /* The best model that has a forecast from the latest day; one that missed it would show an old one. */
+  function topModel(kind) {
+    const models = ranking(kind), newest = models.map(m => dayOf(kind, m)).sort().at(-1);
+    return models.find(m => dayOf(kind, m) === newest);
+  }
+  let chosen = null;   // the model the reader picked; null means the top one
+  let model = "chronos";
   const names = { hourly: "hour", daily: "day", weekly: "week" };
   const slider = $("origin");
   let shown = null;   // date of the chosen forecast; null means the latest
 
   function move() {
-    const kind = $("horizon").value, data = live[kind], last = data.origins.length - 1;
+    const kind = $("horizon").value, data = { ...live[kind], origins: originsOf(kind, model) }, last = data.origins.length - 1;
     const i = Number(slider.value), origin = data.origins[i];
     shown = i === last ? null : origin.made;
     slider.setAttribute("aria-valuetext", madeText(origin));
     $("origin-date").textContent = madeText(origin);
     $("origin-kind").textContent = (i === last ? "Latest forecast. " : "") + (origin.saved
       ? "Saved at that time and not changed since."
-      : "Reconstructed: the same model, run later on the data up to that morning.");
+      : "Reconstructed: the same model, run later on the data available at that time.");
     const done = forecastPoints(kind, data, origin).filter(p => p.mid !== undefined && p.actual !== undefined);
     const error = 100 * sum(done.map(p => Math.abs(p.mid - p.actual) / p.actual)) / done.length;
     const inside = done.filter(p => p.actual >= p.lo && p.actual <= p.hi).length;
@@ -290,12 +354,47 @@ function startForecast(live, test) {
     $("origin-latest").disabled = i === last;
     drawForecast(kind, data, origin);
   }
+  function drawBoard() {
+    const kind = $("horizon").value, source = $("source").value, result = board[source][kind], host = $("board");
+    $("board-sub").textContent = result ? `${source === "live" ? "Saved" : "Reconstructed"} forecasts from ${result.mornings} ${result.mornings === 1 ? "day" : "days"}, ${dayText(result.from)} to ${dayText(result.to)}, by ${names[kind]}.` : "";
+    if (!result) {
+      host.replaceChildren();
+      const n = board.entered[kind];
+      $("verdict").textContent = n ? `Forecasts from ${n} ${n === 1 ? "day" : "days"} saved. Scores appear once actual data arrives.`
+        : "The live competition has not started yet. See the simulated results meanwhile.";
+      return;
+    }
+    table(host, ["#", "Model", "Better than last week", "Average error", "Inside 80% range"], result.table.map((row, i) => [
+      result.ranked ? i + 1 : "–", "", row.model === "naive" ? "–" : (row.gain < 0 ? "−" : "+") + Math.abs(row.gain) + "%", row.error.toFixed(1) + "%", row.inside + "%"]));
+    result.table.forEach((row, i) => {
+      const tr = host.querySelectorAll("tbody tr")[i], cell = tr.children[1];
+      const button = htmlEl("button", "name", cell, MODELS[row.model][0]);
+      button.type = "button";
+      button.title = "Show this model's forecast";
+      button.setAttribute("aria-pressed", row.model === model);
+      button.addEventListener("click", () => { chosen = row.model; pick(); $("board").querySelectorAll("button")[i].focus(); });
+      htmlEl("span", "muted", cell, MODELS[row.model][1]);
+      tr.classList.toggle("shown", row.model === model);
+    });
+    const close = result.table.filter((row, i) => i && !row.behind).map(row => MODELS[row.model][0]);
+    const leader = MODELS[result.table[0].model][0];
+    $("verdict").textContent = !result.ranked ? `Too early to rank: places are given after ${board.needed} scored days.`
+      : close.length ? `${leader} has the best score, but the gap to ${new Intl.ListFormat("en-GB").format(close)} is small enough to be chance.`
+      : `${leader} is clearly ahead.`;
+  }
   function pick() {
-    const kind = $("horizon").value, data = live[kind], last = data.origins.length - 1;
+    const kind = $("horizon").value, models = ranking(kind), top = topModel(kind);
+    model = models.includes(chosen) ? chosen : top;
+    $("model").replaceChildren(...models.map((m, i) => new Option(models.length > 1 ? `${i + 1}. ${MODELS[m][0]}` : MODELS[m][0], m, false, m === model)));
+    $("model").disabled = models.length === 1;
+    $("leaderboard").hidden = models.length === 1;
+    $("score").hidden = models.length > 1;
+    if (models.length > 1) drawBoard();
+    const data = { ...live[kind], origins: originsOf(kind, model) }, last = data.origins.length - 1;
     slider.max = last;
     const near = shown === null ? last : data.origins.findLastIndex(o => o.made.slice(0, 10) <= shown.slice(0, 10));
     slider.value = Math.max(0, near);
-    $("forecast-title").textContent = `Load by ${names[kind]}, actual and forecast`;
+    $("forecast-title").textContent = `Load by ${names[kind]}, forecast by ${MODELS[model][0]}`;
     $("forecast-sub").textContent = (kind === "hourly" ? "Megawatts (MW), Swiss time." : `Gigawatt-hours (GWh) per ${names[kind]}.`) + " The axis does not start at zero.";
     const s = data.score || test[kind];
     const rival = kind === "weekly" ? "using the same week last year" : "repeating last week";
@@ -307,10 +406,13 @@ function startForecast(live, test) {
   }
   $("status").hidden = true;
   $("content").hidden = false;
-  $("horizon").addEventListener("change", pick);
+  const newKind = () => { if (board?.[bestSource($("horizon").value)]) $("source").value = bestSource($("horizon").value); pick(); };
+  $("horizon").addEventListener("change", newKind);
+  $("model").addEventListener("change", () => { chosen = $("model").value; pick(); });
+  $("source").addEventListener("change", drawBoard);
   slider.addEventListener("input", move);
   $("origin-latest").addEventListener("click", () => { slider.value = slider.max; move(); });
-  pick();
+  newKind();
   let width = $("forecast").clientWidth;
   new ResizeObserver(() => {
     if ($("forecast").clientWidth === width) return;
@@ -320,11 +422,13 @@ function startForecast(live, test) {
 }
 
 async function loadJson(url) {
-  const res = await fetch(url);
+  /* Always ask for the newest file, so that the page and its data match. */
+  const res = await fetch(url, { cache: "no-cache" });
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   return res.json();
 }
-Promise.all([loadJson("data/forecast.json"), loadJson("data/backtest.json")]).then(([live, test]) => startForecast(live, test)).catch(e => {
+const optional = url => loadJson(url).catch(e => { console.error(e); return null; });
+Promise.all([loadJson("data/forecast.json"), loadJson("data/backtest.json"), optional("data/leaderboard.json"), optional("data/entries.json")]).then(files => startForecast(...files)).catch(e => {
   console.error(e);
   $("content").hidden = true;
   $("status").hidden = false;

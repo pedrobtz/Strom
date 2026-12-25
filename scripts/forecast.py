@@ -197,12 +197,9 @@ def replay(series):
     print(f"{len(rows)} replayed steps")
 
 
-def slider_data(kind, series, saved):
-    """Everything the chart needs to show any recent forecast against what happened."""
+def recent_origins(kind, saved, replayed):
+    """The forecasts the slider can go back to, oldest first."""
     spec, digits = KINDS[kind], 0 if kind == "hourly" else 1
-    path = DATA / "replayed.csv"
-    replayed = pd.read_csv(path) if path.exists() else pd.DataFrame(columns=COLUMNS)
-    replayed = replayed[replayed["kind"] == kind]
     # A forecast that was really saved replaces the replay of the same day.
     replayed = replayed[~replayed["made"].str[:10].isin(saved["made"].str[:10])]
     both = pd.concat([replayed.assign(saved=False), saved.assign(saved=True)])
@@ -217,6 +214,15 @@ def slider_data(kind, series, saved):
             "start": rows["target"].iloc[0],
             **{q: [round(v, digits) for v in rows[q].astype(float)] for q in ("p10", "p50", "p90")},
         })
+    return origins
+
+
+def slider_data(kind, series, saved):
+    """Everything the chart needs to show any recent forecast against what happened."""
+    spec, digits = KINDS[kind], 0 if kind == "hourly" else 1
+    path = DATA / "replayed.csv"
+    replayed = pd.read_csv(path) if path.exists() else pd.DataFrame(columns=COLUMNS)
+    origins = recent_origins(kind, saved, replayed[replayed["kind"] == kind])
     first = pd.Timestamp(origins[0]["start"]) - spec["show"] * series.index.freq
     actual = series.loc[first : series.last_valid_index()]
     return {

@@ -3,13 +3,16 @@
 Run right after forecast.py. The R models (competition.R) forecast the same periods
 from the same data as the live model, and join it in an append-only log,
 data/competition-YYYY.csv. If they miss their turn they miss that day: a forecast
-made later would have seen more data. data/leaderboard.json is derived for the page.
+made later would have seen more data. data/leaderboard.json and
+data/entries.json are derived for the page.
 
 Usage:
   competition.py           enter today's forecasts and update the ranking
   competition.py --test    run every model once, save nothing
-  competition.py --replay  rebuild data/competition-replayed.csv.gz: the same models on
-                           the mornings of data/replayed.csv. Ranked separately.
+  competition.py --replay  add missing past days to data/competition-replayed.csv.gz: the
+                           same models on the days the live model has a forecast for but
+                           the competition does not. Ranked separately. Delete the file
+                           first to rebuild it.
 """
 
 import argparse
@@ -117,8 +120,16 @@ def enter(series, now):
 
 
 def replay(series, processes):
-    live = pd.read_csv(DATA / "replayed.csv")
+    replayed, log, entered = pd.read_csv(DATA / "replayed.csv"), forecast.read_log(), read_competition()
+    log = log[~log["made"].str[:10].isin([*replayed["made"].str[:10], *entered["made"].str[:10]])]
+    live = pd.concat([replayed, log])
     live = live[live["kind"].isin(KINDS)]
+    old = pd.read_csv(REPLAYED) if REPLAYED.exists() else pd.DataFrame(columns=COLUMNS)
+    known = set(zip(old["kind"], old["made"]))
+    live = live[[turn not in known for turn in zip(live["kind"], live["made"])]]
+    if live.empty:
+        print("No missing days")
+        return
     turns = []
     for kind, made in live[["kind", "made"]].drop_duplicates().itertuples(index=False):
         now = pd.Timestamp(made)
@@ -127,10 +138,12 @@ def replay(series, processes):
         first = live[(live["kind"] == kind) & (live["made"] == made)]["target"].min()
         assert label(kind, targets[skip]) == first, (kind, made)
         turns.append((kind, now, len(past)))
-    rows = complete(run_r(series, turns, processes), live)
+    rows = complete(run_r(series, turns, min(processes, len(turns))), live)
+    print(f"{len(turns)} forecasts replayed")
+    if len(old):
+        rows = pd.concat([pd.read_csv(REPLAYED, dtype=str), rows.astype(str)])
     # No timestamp in the archive, so an unchanged replay is an unchanged file.
     rows.to_csv(REPLAYED, index=False, lineterminator="\n", compression={"method": "gzip", "mtime": 0})
-    print(f"{len(rows)} replayed rows")
 
 
 def pinball(actual, value, q):
@@ -181,9 +194,21 @@ def rank(rows, kind, actual):
     }
 
 
-def write_board(series):
+def write_page_data(series):
     live = read_competition()
+    live = live[live["version"] == live["model"].map(VERSIONS)]
     replayed = pd.read_csv(REPLAYED)
+    # The live model's own forecasts are in forecast.json.
+    entries = {
+        kind: {
+            model: forecast.recent_origins(
+                kind, *(d[(d["kind"] == kind) & (d["model"] == model)] for d in (live, replayed))
+            )
+            for model in VERSIONS if model != "chronos"
+        }
+        for kind in KINDS
+    }
+    (DATA / "entries.json").write_text(json.dumps(entries, separators=(",", ":")) + "\n")
     board = {"needed": MIN_MORNINGS, "entered": {}, "live": {}, "simulated": {}}
     for kind in KINDS:
         actual = {label(kind, t): v for t, v in series[kind].dropna().items()}
@@ -209,13 +234,13 @@ def main():
         missing = {(k, m) for k in KINDS for m in VERSIONS if m not in ("chronos", "average")} - set(ran.index)
         if missing:
             raise SystemExit(f"Did not run: {sorted(missing)}")
-        write_board(observed)
+        write_page_data(observed)
         return
     if args.replay:
         replay(filled, args.processes)
     else:
         enter(filled, now)
-    write_board(observed)
+    write_page_data(observed)
 
 
 if __name__ == "__main__":

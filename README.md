@@ -3,6 +3,7 @@
 A daily forecast of Swiss electricity load, scored in public:
 <https://pedrobtz.github.io/Strom/>
 
+It shows the forecast of the model that currently ranks first, with a leaderboard below.
 A slider under the chart goes back to earlier forecasts and shows each one against
 what happened.
 
@@ -43,15 +44,16 @@ are never scored, and saved forecasts replace them day by day. `data/backtest.js
 
 ## Leaderboard
 
-<https://pedrobtz.github.io/Strom/leaderboard/> ranks the live model against a GAM,
-LightGBM (both in R), the average of the three, and "same as last week", for the hourly
-and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
+The page opens on the top-ranked model and lists the ranking below the chart. It compares
+Chronos with a GAM, LightGBM (both in R), the average of the three, and "same as last
+week", for the hourly and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
 same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
 A model that misses its turn misses that day. Places are given after 28 scored mornings.
 
 Settings are frozen. To change a model, raise its version in `competition.py`: it then
 starts a new record. `data/competition-replayed.csv.gz` holds simulated entries for past
-mornings (`competition.py --replay`), which are ranked separately.
+days (`competition.py --replay`), which are ranked separately and decide the top model until
+the live results can. Weekly forecasts come from Chronos only.
 
 ## Benchmark
 
