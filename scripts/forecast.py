@@ -203,6 +203,8 @@ def recent_origins(kind, saved, replayed):
     # A forecast that was really saved replaces the replay of the same day.
     replayed = replayed[~replayed["made"].str[:10].isin(saved["made"].str[:10])]
     both = pd.concat([replayed.assign(saved=False), saved.assign(saved=True)])
+    if both.empty:  # a model that has just joined
+        return []
     newest = pd.Timestamp(both["made"].max())
     oldest = (newest - pd.Timedelta(days=spec["slider"])).strftime("%Y-%m-%d")
     origins = []

@@ -17,6 +17,7 @@ cannot be fetched, the forecast uses the data already saved, up to five days old
 | Source | Used for |
 |---|---|
 | [energy-charts.info](https://www.energy-charts.info/), hourly, CC BY 4.0 | `data/load-YYYY.csv`, average MW per hour (UTC), input for the forecast |
+| [Open-Meteo](https://open-meteo.com/), hourly, CC BY 4.0, free for non-commercial use | `data/temperature-YYYY.csv`, average of eight cities (UTC), and temperature forecasts, for the leaderboard models that use them |
 | [Swissgrid energy statistic](https://www.swissgrid.ch/en/home/operation/grid-data/generation.html), 15 minutes | `data/cantons.csv`, consumption by canton per day in GWh. Collected, not shown on the page |
 
 The hourly load is available the same day, but on average it runs 4-11% above the
@@ -45,10 +46,14 @@ are never scored, and saved forecasts replace them day by day. `data/backtest.js
 ## Leaderboard
 
 The page opens on the top-ranked model and lists the ranking below the chart. It compares
-Chronos with a GAM, LightGBM (both in R), the average of the three, and "same as last
-week", for the hourly and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
+Chronos with a GAM and LightGBM (both in R), the average of the three, LightGBM with
+temperature, the average of that and Chronos, and "same as last week", for the hourly and
+daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
 same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
 A model that misses its turn misses that day. Places are given after 28 scored mornings.
+
+The temperature models use the forecast available at that moment for up to 7 days, and the
+seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
 
 Settings are frozen. To change a model, raise its version in `competition.py`: it then
 starts a new record. `data/competition-replayed.csv.gz` holds simulated entries for past

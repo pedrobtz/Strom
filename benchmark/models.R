@@ -161,7 +161,26 @@ tree_rows <- function(y, cal, n, h) {
   list(x = x, level = level)
 }
 
-fit_lightgbm <- function(d, steps, setting) {
+# Temperature at each step, its recent mean (buildings react slowly), and how that compares
+# with the last week. Beyond 7 days only the seasonal normal is used, in training too.
+temperature_rows <- function(temperature, cal, known, n, h) {
+  day <- if (length(unique(cal$hour)) > 1) 24 else 1
+  waves_of_year <- cbind(1, waves(cal$doy, 365.25, 1:3))
+  past <- seq_len(known)
+  normal <- drop(waves_of_year %*% lm.fit(waves_of_year[past, ], temperature[past])$coefficients)
+  temperature <- ifelse(is.na(temperature), normal, temperature)
+  trailing <- \(k) {
+    sums <- c(0, cumsum(temperature)); i <- seq_along(temperature)
+    (sums[i + 1] - sums[pmax(i - k, 0) + 1]) / pmin(i, k)
+  }
+  slow <- trailing(if (day == 24) 48 else 3)
+  far <- h > 7 * day
+  recent <- ifelse(far, normal[n + h], slow[n + h])
+  cbind(temp = ifelse(far, normal[n + h], temperature[n + h]), slow = recent, change = recent - trailing(7 * day)[n])
+}
+
+# `temperature`, if given, covers the known past and the steps ahead (NA beyond the forecast).
+fit_lightgbm <- function(d, steps, setting, temperature = NULL) {
   hourly <- inherits(d$time, "POSIXct")
   y <- log(d$y); n <- length(y)
   cal <- calendar(c(d$time, ahead(d, steps)))
@@ -169,6 +188,11 @@ fit_lightgbm <- function(d, steps, setting) {
   grid <- expand.grid(h = seq_len(steps), n = from)
   train <- tree_rows(y, cal, grid$n, grid$h)
   new <- tree_rows(y, cal, rep(n, steps), seq_len(steps))
+  if (!is.null(temperature)) {
+    stopifnot(length(temperature) == n + steps)
+    train$x <- cbind(train$x, temperature_rows(temperature, cal, n, grid$n, grid$h))
+    new$x <- cbind(new$x, temperature_rows(temperature, cal, n, rep(n, steps), seq_len(steps)))
+  }
   target <- y[grid$n + grid$h] - train$level
   bands <- sapply(Q, \(q) {
     data <- lightgbm::lgb.Dataset(train$x, label = target)

@@ -14,6 +14,9 @@ entrants <- list(
   )
 )
 
+# The same model with three temperature columns added.
+entrants$lightgbm_temperature <- entrants$lightgbm
+
 args <- commandArgs(trailingOnly = TRUE)
 folder <- args[1]
 jobs <- read.csv(file.path(folder, "jobs.csv"))
@@ -29,10 +32,16 @@ rows <- list()
 for (i in seq_len(nrow(jobs))) {
   job <- jobs[i, ]
   known <- series[[job$kind]][seq_len(job$n), ]
-  for (model in names(entrants)) {
+  for (model in strsplit(job$models, " ")[[1]]) {
     # One failing model must not stop the others.
     tryCatch({
-      p <- fitters[[model]](known, job$steps, entrants[[model]][[job$kind]])
+      setting <- entrants[[model]][[job$kind]]
+      p <- if (model == "lightgbm_temperature") {
+        temperature <- read.csv(file.path(folder, paste0("temperature-", job$job, ".csv")))$celsius
+        fit_lightgbm(known, job$steps, setting, temperature)
+      } else {
+        fitters[[model]](known, job$steps, setting)
+      }
       stopifnot(all(dim(p) == c(job$steps, 3)), all(is.finite(p)))
       rows[[length(rows) + 1]] <- data.frame(
         job = job$job, model = model, h = seq_len(job$steps), p10 = p[, 1], p50 = p[, 2], p90 = p[, 3]
