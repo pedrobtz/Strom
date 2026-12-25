@@ -227,7 +227,8 @@ and lets the curve change through the year. Recent errors are carried forward.
 ```
 
 **LightGBM** predicts load relative to the last week's average, from calendar columns and
-earlier weeks. One model is trained for each of the 10%, 50% and 90% levels.
+earlier weeks. One model is trained for each of the 10%, 50% and 90% levels. The code can
+also take temperature, which was not used in this test.
 
 ```{r lightgbm, eval=FALSE, echo=TRUE}
 ```

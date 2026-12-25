@@ -25,13 +25,21 @@ import numpy as np
 import pandas as pd
 
 import forecast
-from forecast import DATA, history, horizon, label
+import temperature
+from forecast import DATA, ZONE, history, horizon, label
 
 ROOT = DATA.parent
 KINDS = ["hourly", "daily"]
 # Raise a version when a model changes: it then starts a new record.
-VERSIONS = {"chronos": 1, "gam": 1, "lightgbm": 1, "average": 1, "naive": 1}
-AVERAGED = ["chronos", "gam", "lightgbm"]
+VERSIONS = {
+    "chronos": 1, "gam": 1, "lightgbm": 1, "average": 1, "naive": 1,
+    "lightgbm_temperature": 1, "average_temperature": 1,
+}
+AVERAGES = {
+    "average": ["chronos", "gam", "lightgbm"],
+    "average_temperature": ["chronos", "lightgbm_temperature"],
+}
+R_MODELS = [m for m in VERSIONS if m != "chronos" and m not in AVERAGES]
 SAME_RUN = pd.Timedelta(minutes=30)
 COLUMNS = ["made", "kind", "model", "version", "target", "p10", "p50", "p90"]
 BANDS = ["p10", "p50", "p90"]
@@ -42,17 +50,49 @@ MIN_MORNINGS = 28
 BLOCK = {"hourly": 7, "daily": 14}
 
 
-def run_r(series, turns, processes):
+def temperature_for(kind, made, index, steps, past, forecasts):
+    """What was known about temperature at `made`, on the periods of one series."""
+    hourly = temperature.known_at(made, past, forecasts)
+    if kind == "hourly":
+        wanted = pd.date_range(index[0], periods=len(index) + steps, freq="h")
+        return hourly.reindex(wanted)
+    local = hourly.tz_convert(ZONE)
+    day = local.index.tz_localize(None).normalize()
+    daily = local.groupby(day).mean()
+    # The last day is only partly covered by the forecast.
+    daily = daily[local.groupby(day).size() >= 23]
+    return daily.reindex(pd.date_range(index[0], periods=len(index) + steps, freq="D"))
+
+
+def run_r(series, turns, processes, models=R_MODELS):
     """Run the R entrants for each (kind, made, n known values)."""
+    models = list(models)
+    past = None
+    if "lightgbm_temperature" in models:
+        try:
+            made = [turn[1] for turn in turns]
+            past = temperature.update_past(pd.Timestamp.now(tz="UTC"))
+            forecasts = temperature.fetch_forecasts(min(made), max(made))
+        except Exception as error:  # the other models do not need it
+            print(f"::warning::No temperature ({type(error).__name__}: {error}); that model sits out")
+            models.remove("lightgbm_temperature")
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         jobs, targets = [], {}
         for i, (kind, made, n) in enumerate(turns):
             moments, skip = horizon(kind, series[kind].iloc[:n], made)
             steps = skip + forecast.KINDS[kind]["steps"]
-            jobs.append([i, kind, n, steps])
+            entered = list(models)
+            if "lightgbm_temperature" in entered:
+                try:
+                    known = temperature_for(kind, made, series[kind].index[:n], steps, past, forecasts)
+                    known.round(3).to_csv(folder / f"temperature-{i}.csv", index=False, header=["celsius"], na_rep="NA")
+                except ValueError as error:
+                    print(f"::warning::{error}; the temperature model sits out")
+                    entered.remove("lightgbm_temperature")
+            jobs.append([i, kind, n, steps, " ".join(entered)])
             targets[i] = [None if h < skip else label(kind, moments[h]) for h in range(steps)]
-        pd.DataFrame(jobs, columns=["job", "kind", "n", "steps"]).to_csv(folder / "jobs.csv", index=False)
+        pd.DataFrame(jobs, columns=["job", "kind", "n", "steps", "models"]).to_csv(folder / "jobs.csv", index=False)
         for kind in {turn[0] for turn in turns}:
             known = series[kind]
             pd.DataFrame({"time": [label(kind, t) for t in known.index], "y": known.to_numpy()}).to_csv(
@@ -73,13 +113,15 @@ def run_r(series, turns, processes):
 
 
 def complete(entries, live):
-    """Add the live model and the average; return log rows."""
+    """Add the live model and the averages; return log rows."""
     chronos = live[live["kind"].isin(KINDS)].assign(model="chronos")
     both = pd.concat([entries, chronos])[["made", "kind", "model", "target", *BANDS]]
     both[BANDS] = both[BANDS].astype(float)
-    group = both[both["model"].isin(AVERAGED)].groupby(["made", "kind", "target"])
-    mean = group[BANDS].mean()[group.size() == len(AVERAGED)].reset_index().assign(model="average")
-    both = pd.concat([both, mean], ignore_index=True)
+    means = []
+    for name, members in AVERAGES.items():
+        group = both[both["model"].isin(members)].groupby(["made", "kind", "target"])
+        means.append(group[BANDS].mean()[group.size() == len(members)].reset_index().assign(model=name))
+    both = pd.concat([both, *means], ignore_index=True)
     both["version"] = both["model"].map(VERSIONS)
     both["order"] = both["model"].map(list(VERSIONS).index)
     both = both.sort_values(["made", "kind", "order", "target"], ignore_index=True)
@@ -125,8 +167,11 @@ def replay(series, processes):
     live = pd.concat([replayed, log])
     live = live[live["kind"].isin(KINDS)]
     old = pd.read_csv(REPLAYED) if REPLAYED.exists() else pd.DataFrame(columns=COLUMNS)
-    known = set(zip(old["kind"], old["made"]))
-    live = live[[turn not in known for turn in zip(live["kind"], live["made"])]]
+    # Run only what is missing, so that a new model can join without repeating the others.
+    known = set(zip(old["kind"], old["made"], old["model"]))
+    pairs = live[["kind", "made"]].drop_duplicates()
+    missing = [m for m in R_MODELS if any((k, t, m) not in known for k, t in pairs.itertuples(index=False))]
+    live = live[[any((k, t, m) not in known for m in missing) for k, t in zip(live["kind"], live["made"])]]
     if live.empty:
         print("No missing days")
         return
@@ -138,7 +183,12 @@ def replay(series, processes):
         first = live[(live["kind"] == kind) & (live["made"] == made)]["target"].min()
         assert label(kind, targets[skip]) == first, (kind, made)
         turns.append((kind, now, len(past)))
-    rows = complete(run_r(series, turns, min(processes, len(turns))), live)
+    fresh = run_r(series, turns, min(processes, len(turns)), missing)
+    before = old[old["model"].isin(R_MODELS) & ~old["model"].isin(missing)]
+    before = before[[pair in {(k, t.strftime("%Y-%m-%dT%H:%MZ")) for k, t, _ in turns}
+                     for pair in zip(before["kind"], before["made"])]]
+    rows = complete(pd.concat([fresh, before]), live)
+    rows = rows[[key not in known for key in zip(rows["kind"], rows["made"], rows["model"])]]
     print(f"{len(turns)} forecasts replayed")
     if len(old):
         rows = pd.concat([pd.read_csv(REPLAYED, dtype=str), rows.astype(str)])
@@ -231,7 +281,7 @@ def main():
         turns = [(kind, now, len(filled[kind])) for kind in KINDS]
         ran = run_r(filled, turns, len(turns)).groupby(["kind", "model"]).size()
         print(ran.to_string())
-        missing = {(k, m) for k in KINDS for m in VERSIONS if m not in ("chronos", "average")} - set(ran.index)
+        missing = {(k, m) for k in KINDS for m in R_MODELS} - set(ran.index)
         if missing:
             raise SystemExit(f"Did not run: {sorted(missing)}")
         write_page_data(observed)
