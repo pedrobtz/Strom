@@ -40,6 +40,9 @@ KINDS = {
     "weekly": {"steps": 8, "season": 52, "show": 26, "slider": 364},
 }
 COLUMNS = ["made", "kind", "target", "p10", "p50", "p90", "baseline"]
+OFFICIAL = DATA / "official-daily.csv"
+# Our daily total is replaced when it is this far from the official one: hours were faulty.
+MAX_DIFFERENCE = 0.02
 STARTED = DATA / "started.csv"
 STARTED_COLUMNS = ["made", "kind", "model", "target", "p10", "p50", "p90"]
 
@@ -60,13 +63,31 @@ def load_series():
     ends = (daily.index + pd.Timedelta(days=1)).tz_localize(ZONE)
     expected = (ends - starts) / pd.Timedelta(hours=1)
     daily[local.groupby(day).size().to_numpy() != expected.to_numpy()] = np.nan
-    daily = daily.asfreq("D")
+    daily = with_official(daily.asfreq("D"), read_official())
     monday = daily.index - pd.to_timedelta(daily.index.day_of_week, unit="D")
     groups = daily.groupby(monday)
     weekly = groups.agg(lambda v: v.sum(skipna=False))
     weekly[groups.size() != 7] = np.nan
     weekly = weekly.asfreq("7D")
     return {"hourly": hourly, "daily": daily, "weekly": weekly}
+
+
+def read_official():
+    if not OFFICIAL.exists():
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+    raw = pd.read_csv(OFFICIAL, parse_dates=["date"])
+    return pd.Series(raw["gwh"].to_numpy(float), index=raw["date"])
+
+
+def with_official(daily, official):
+    """Use the official total for days that are missing, or clearly different, in our data."""
+    if official.empty:
+        return daily
+    last = max(daily.index[-1], official.index[-1])
+    daily = daily.reindex(pd.date_range(daily.index[0], last, freq="D"))
+    official = official.reindex(daily.index)
+    wrong = daily.isna() | ((daily / official - 1).abs() > MAX_DIFFERENCE)
+    return daily.mask(wrong & official.notna(), official)
 
 
 def fill_short_gaps(series, longest=6):

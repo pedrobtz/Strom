@@ -17,6 +17,7 @@ cannot be fetched, the forecast uses the data already saved, up to five days old
 | Source | Used for |
 |---|---|
 | [energy-charts.info](https://www.energy-charts.info/), hourly, CC BY 4.0 | `data/load-YYYY.csv`, average MW per hour (UTC), input for the forecast |
+| [Energy dashboard](https://energiedashboard.admin.ch/) of the Swiss Federal Office of Energy, daily, free to use with attribution | `data/official-daily.csv`, GWh per day. Used for daily and weekly values when a day is missing in the hourly data or more than 2% off |
 | [Open-Meteo](https://open-meteo.com/), hourly, CC BY 4.0, free for non-commercial use | `data/temperature-YYYY.csv`, average of eight cities (UTC), and temperature forecasts, for the leaderboard models that use them |
 | [Swissgrid energy statistic](https://www.swissgrid.ch/en/home/operation/grid-data/generation.html), 15 minutes | `data/cantons.csv`, consumption by canton per day in GWh. Collected, not shown on the page |
 
