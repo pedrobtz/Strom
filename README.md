@@ -41,6 +41,12 @@ error of the baseline, and how often the actual value fell inside the range.
 rebuilt with `forecast.py --replay`. The slider shows these as "reconstructed"; they
 are never scored, and saved forecasts replace them day by day. `data/backtest.json` holds the same scores for a test on the past 12 months.
 
+## Benchmark
+
+[Which model forecasts best?](https://pedrobtz.github.io/Strom/benchmark/) compares this
+model with ETS, ARIMA, a GAM and LightGBM, all in R, on the past 12 months. The code and
+every forecast are in `benchmark/`. It is run by hand, not by the nightly action.
+
 ## Run locally
 
 ```bash

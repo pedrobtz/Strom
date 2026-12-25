@@ -1,0 +1,272 @@
+---
+title: "Which model forecasts Swiss electricity load best?"
+subtitle: "Five models and a simple baseline, on the same 12 months"
+lang: en
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-location: left
+    theme: cosmo
+    fig-width: 8
+    fig-dpi: 144
+    code-fold: true
+    code-summary: "R code"
+    code-tools: false
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+knitr::read_chunk("models.R")
+labels <- c(chronos = "Chronos-2-small", ets = "ETS", arima = "ARIMA + calendar", gam = "GAM",
+            lightgbm = "LightGBM", average = "Average of the five", naive = "Same as last week")
+blue <- "#257de0"; orange <- "#f47230"; grey <- "#666666"
+theme_set(theme_minimal(base_size = 12) + theme(
+  panel.grid.minor = element_blank(), panel.grid.major = element_line(colour = "#e7e7e7", linewidth = .3),
+  strip.text = element_text(hjust = 0, face = "bold"), plot.title.position = "plot"))
+
+pinball <- \(a, p, q) pmax(q * (a - p), (q - 1) * (a - p))
+all <- read.csv("results/forecasts.csv.gz") |>
+  filter(!is.na(actual)) |>
+  mutate(score = (pinball(actual, p10, .1) + pinball(actual, p50, .5) + pinball(actual, p90, .9)) / 3,
+         error = 100 * abs(p50 - actual) / actual, inside = actual >= p10 & actual <= p90,
+         kind = factor(kind, c("hourly", "daily"), c("Hourly, 3 days ahead", "Daily, 14 days ahead")))
+test <- filter(all, period == "test")
+seconds <- read.csv("results/seconds.csv") |> filter(period == "test") |> select(kind, model, seconds) |>
+  mutate(kind = factor(kind, c("hourly", "daily"), levels(all$kind)))
+summarise_models <- \(d) d |>
+  summarise(error = mean(error), score = 100 * sum(score) / sum(actual), inside = 100 * mean(inside),
+            width = 100 * sum(p90 - p10) / sum(actual), .by = c(kind, model)) |>
+  mutate(gain = 100 * (1 - score / score[model == "naive"]), .by = kind) |>
+  arrange(kind, score)
+board <- summarise_models(test)
+show_board <- \(k) board |> filter(kind == levels(all$kind)[k]) |> left_join(seconds, by = c("kind", "model")) |>
+  transmute(Model = labels[model], `Error %` = sprintf("%.1f", error), Score = sprintf("%.2f", score),
+            `Better than last week` = ifelse(model == "naive", "", sprintf("%+.0f%%", gain)),
+            `Inside 80% range` = sprintf("%.0f%%", inside), `Range width` = sprintf("%.0f%%", width),
+            `Seconds per forecast` = ifelse(is.na(seconds), "", sprintf("%.2f", seconds))) |>
+  knitr::kable(align = "lrrrrrr")
+```
+
+::: {.callout-note appearance="simple" icon=false}
+**No single winner.** Chronos-2-small, the GAM and LightGBM are too close to call on 12 months
+of data. All three clearly beat repeating last week.
+
+- **The foundation model holds its own** without any training on Swiss data. It is also the
+  fastest of the three.
+- **A classic model can match it.** The GAM ties with it, and does better on holidays, which
+  Chronos is not told about.
+- **Averaging all five** has the best score in both tables, but its lead over Chronos is within
+  the noise.
+- **ETS and ARIMA lag behind on hourly load**, where they do no better than repeating last week.
+  On daily load they beat it, and ARIMA's gap to Chronos could be chance.
+:::
+
+## Results
+
+**Error** is the average miss of the median forecast. **Score** (pinball loss, as a
+percentage of load) judges the median and the 80% range together, and is what the
+tables are sorted by. Lower is better for both. A good 80% range holds the actual value
+80% of the time and is as narrow as possible.
+
+### Hourly, 3 days ahead
+
+```{r board-hourly}
+show_board(1)
+```
+
+### Daily, 14 days ahead
+
+```{r board-daily}
+show_board(2)
+```
+
+### Are the differences real?
+
+```{r differences}
+#| fig-height: 3.6
+#| fig-alt: "Difference in score between each model and Chronos-2-small, with 95% intervals, for hourly and daily load."
+per_origin <- test |> summarise(s = sum(score), a = sum(actual), .by = c(kind, model, n))
+set.seed(1)
+boot <- function(k, m, times = 4000, block = 3) {
+  d <- per_origin |> filter(kind == k) |> select(-a) |> pivot_wider(names_from = model, values_from = s) |> arrange(n)
+  a <- per_origin |> filter(kind == k, model == "chronos") |> arrange(n) |> pull(a)
+  x <- d[[m]]; y <- d$chronos; N <- length(x)
+  draws <- replicate(times, {
+    i <- (rep(sample.int(N, ceiling(N / block), TRUE), each = block) + 0:(block - 1) - 1) %% N + 1
+    100 * (sum(x[i]) / sum(y[i]) - 1)
+  })
+  data.frame(kind = k, model = m, diff = 100 * (sum(x) / sum(y) - 1), low = quantile(draws, .025), high = quantile(draws, .975))
+}
+diffs <- bind_rows(lapply(levels(all$kind), \(k) bind_rows(lapply(setdiff(names(labels), "chronos"), \(m) boot(k, m))))) |>
+  mutate(kind = factor(kind, levels(all$kind)))
+ggplot(diffs, aes(diff, factor(labels[model], rev(labels)))) +
+  geom_vline(xintercept = 0, colour = orange, linewidth = .8) +
+  geom_linerange(aes(xmin = low, xmax = high), colour = blue, linewidth = .8) +
+  geom_point(colour = blue, size = 2.8) +
+  facet_wrap(~kind) + scale_x_continuous(labels = \(x) ifelse(x == 0, "0%", sprintf("%+.0f%%", x))) +
+  labs(x = "Score compared with Chronos-2-small (left is better)", y = NULL)
+```
+
+The orange line is Chronos-2-small, the model behind the live forecast. A bar that
+crosses it means 12 months are not enough to tell the two apart. The bars are 95%
+intervals from resampling the test points in blocks of three.
+
+### Error by distance
+
+```{r distance}
+#| fig-height: 3
+#| fig-alt:
+#|   - "Hourly load: average error by days ahead for each model, compared with repeating last week."
+#|   - "Daily load: average error by days ahead for each model, compared with repeating last week."
+dist <- test |> mutate(day = ifelse(grepl("Hourly", kind), ceiling(h / 6) / 4, h)) |>
+  summarise(error = mean(error), .by = c(kind, model, day))
+others <- setdiff(names(labels), "naive")
+base <- dist |> filter(model == "naive") |> select(-model) |> crossing(model = others)
+for (k in levels(all$kind)) print(
+  ggplot(filter(dist, model != "naive", kind == k), aes(day, error)) +
+    geom_line(data = filter(base, kind == k), colour = "#b0b0b0", linewidth = .7) +
+    geom_line(colour = blue, linewidth = .9) +
+    facet_wrap(~factor(labels[model], labels), nrow = 1, labeller = label_wrap_gen(14)) +
+    scale_x_continuous(breaks = if (grepl("Hourly", k)) 0:3 else c(1, 7, 14)) +
+    expand_limits(y = 0) + labs(title = k, x = "Days ahead", y = "Average error, %")
+)
+```
+
+Blue is the model, grey is repeating last week.
+
+### Holidays
+
+```{r holidays}
+source("models.R", local = (tools <- new.env()))
+holiday_table <- test |> mutate(date = if_else(grepl("T", time), as.Date(as.POSIXct(time, format = "%Y-%m-%dT%H:%MZ", tz = "UTC"), tz = "Europe/Zurich"), as.Date(substr(time, 1, 10))))
+cal <- tools$calendar(holiday_table$date)
+holiday_table |> mutate(when = ifelse(cal$holiday == 1 | cal$yearend == 1, "holiday", "normal")) |>
+  summarise(error = mean(error), .by = c(kind, model, when)) |>
+  pivot_wider(names_from = c(kind, when), values_from = error) |>
+  arrange(match(model, names(labels))) |>
+  transmute(Model = labels[model],
+            `Hourly, normal days` = sprintf("%.1f", .data[["Hourly, 3 days ahead_normal"]]),
+            `Hourly, holidays` = sprintf("%.1f", .data[["Hourly, 3 days ahead_holiday"]]),
+            `Daily, normal days` = sprintf("%.1f", .data[["Daily, 14 days ahead_normal"]]),
+            `Daily, holidays` = sprintf("%.1f", .data[["Daily, 14 days ahead_holiday"]])) |>
+  knitr::kable(align = "lrrrr", caption = "Average error in %. Holidays include 24 December to 2 January.")
+```
+
+The daily holiday column rests on only a few dates, so read it as a hint.
+
+### The year before
+
+The same models and settings on the previous 12 months. The settings of the R models
+were chosen on this year, so it flatters them a little.
+
+```{r previous}
+summarise_models(filter(all, period == "validation")) |>
+  transmute(kind, Model = labels[model], v = sprintf("%.2f", score)) |>
+  pivot_wider(names_from = kind, values_from = v) |>
+  left_join(board |> transmute(kind = paste0(kind, " (test year)"), Model = labels[model], v = sprintf("%.2f", score)) |>
+              pivot_wider(names_from = kind, values_from = v), by = "Model") |>
+  select(Model, 2, 4, 3, 5) |> knitr::kable(align = "lrrrr", caption = "Score, lower is better.")
+```
+
+### One example
+
+```{r example}
+#| fig-height: 6
+#| fig-alt: "The last hourly test forecast of each model with its 80% range, against actual load."
+last <- test |> filter(kind == levels(all$kind)[1]) |> filter(n == max(n)) |>
+  mutate(time = as.POSIXct(time, format = "%Y-%m-%dT%H:%MZ", tz = "UTC"))
+ggplot(last, aes(time)) + geom_ribbon(aes(ymin = p10 / 1000, ymax = p90 / 1000), fill = "#fde3d6") +
+  geom_line(aes(y = actual / 1000), colour = blue, linewidth = .7) + geom_line(aes(y = p50 / 1000), colour = orange, linewidth = .7) +
+  facet_wrap(~factor(labels[model], labels), ncol = 3) +
+  scale_x_datetime(date_breaks = "1 day", date_labels = "%d %b", timezone = "Europe/Zurich") + labs(x = NULL, y = "GW")
+```
+
+The last hourly test point: actual load in blue, forecast in orange with its 80% range.
+
+## The contestants
+
+| Model | Type | Runs in | Knows holidays |
+|---|---|---|---|
+| Same as last week | Baseline | R | no |
+| ETS | Exponential smoothing | R, `fable` | no |
+| ARIMA + calendar | Regression on calendar waves with ARIMA errors | R, `stats` | yes |
+| GAM | Smooth curves for hour, type of day and season | R, `mgcv` | yes |
+| LightGBM | Boosted trees | R, `lightgbm` | yes |
+| Chronos-2-small | Pretrained foundation model, not trained on our data | Python | no |
+
+All of them see past load only. None sees the weather, which drives much of what is left.
+"Average of the five" is the plain mean of the five models' forecasts, without the baseline.
+
+### How each handles the seasons
+
+Hourly load repeats every day, every week and every year.
+
+**ETS** can hold one season, so for hourly load STL removes the daily and weekly patterns
+first. The yearly pattern is ignored: over two weeks the level barely moves.
+
+```{r ets, eval=FALSE, echo=TRUE}
+```
+
+**ARIMA + calendar** describes the week (and for daily load the year) with sine and cosine
+waves, adds holidays, and models what is left as an ARIMA process.
+
+```{r arima, eval=FALSE, echo=TRUE}
+```
+
+**GAM** learns a separate daily curve for each type of day, treats holidays as their own type,
+and lets the curve change through the year. Recent errors are carried forward.
+
+```{r gam, eval=FALSE, echo=TRUE}
+```
+
+**LightGBM** predicts load relative to the last week's average, from calendar columns and
+earlier weeks. One model is trained for each of the 10%, 50% and 90% levels.
+
+```{r lightgbm, eval=FALSE, echo=TRUE}
+```
+
+**Chronos-2-small** reads up to 8,192 past values and forecasts directly. It is used exactly as
+in the live forecast, with no tuning.
+
+## How the test works
+
+```{r points}
+points <- test |> summarise(points = n_distinct(n), from = min(substr(time, 1, 10)), to = max(substr(time, 1, 10)), .by = kind)
+```
+
+- Data: hourly Swiss load since 2015 from [energy-charts.info](https://www.energy-charts.info/) (CC BY 4.0).
+- `r points$points[1]` hourly and `r points$points[2]` daily forecasts, spread over `r format(as.Date(min(points$from)), "%d %B %Y")` to `r format(as.Date(max(points$to)), "%d %B %Y")`. Each model is refitted every time, using only the data before that moment.
+- Every R model had two candidate settings. The better one was picked on the year before, and only that one was run on the test year.
+- The test year begins after Chronos-2-small was published (3 December 2025), so it cannot have seen it.
+
+```{r tuning}
+read.csv("results/tuning.csv") |> filter(model != "naive") |>
+  transmute(Series = kind, Model = labels[model], Setting = choice, Score = sprintf("%.2f", score), Chosen = ifelse(chosen, "yes", "")) |>
+  knitr::kable(align = "llrrl", caption = "Candidate settings on the validation year. The settings are listed in models.R.")
+```
+
+### Limits
+
+- One test year, with neighbouring daily forecasts overlapping.
+- The source has faulty hours, mainly in 2026. They are kept, and count against every model.
+- Forecasts start right after the last known value. In practice data arrives some hours late.
+- Weekly load is left out: a year has too few weeks to rank models.
+- Two settings per model is light tuning. More work could improve any of the R models, and the hourly ETS range is clearly far too wide.
+
+## Run it again
+
+From the repository root, with the packages of `requirements.txt` and R with `fable`, `feasts`,
+`tsibble`, `dplyr`, `tidyr`, `ggplot2`, `mgcv`, `lightgbm` and `mirai`:
+
+``` bash
+python benchmark/foundation.py    # test points and Chronos
+Rscript benchmark/run.R 6         # the R models, on 6 processes
+quarto render benchmark/index.qmd # this page
+```
