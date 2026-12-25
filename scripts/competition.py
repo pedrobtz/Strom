@@ -71,7 +71,10 @@ def temperature_for(kind, made, index, steps, past, forecasts):
 
 
 def run_r(series, turns, processes, models=R_MODELS):
-    """Run the R entrants for each (kind, made, n known values)."""
+    """Run the R entrants for each (kind, made, n known values).
+
+    Return their entries, and their forecasts of periods that had already started.
+    """
     models = list(models)
     past = None
     if "lightgbm_temperature" in models:
@@ -97,7 +100,7 @@ def run_r(series, turns, processes, models=R_MODELS):
                     print(f"::warning::{error}; the temperature model sits out")
                     entered.remove("lightgbm_temperature")
             jobs.append([i, kind, n, steps, " ".join(entered)])
-            targets[i] = [None if h < skip else label(kind, moments[h]) for h in range(steps)]
+            targets[i] = [(label(kind, moments[h]), h < skip) for h in range(steps)]
         pd.DataFrame(jobs, columns=["job", "kind", "n", "steps", "models"]).to_csv(folder / "jobs.csv", index=False)
         for kind in {turn[0] for turn in turns}:
             known = series[kind]
@@ -112,10 +115,22 @@ def run_r(series, turns, processes, models=R_MODELS):
         if not parts:
             raise SystemExit("No R model produced a forecast")
         out = pd.concat([pd.read_csv(p) for p in parts], ignore_index=True)
-    out["target"] = [targets[j][h - 1] for j, h in zip(out["job"], out["h"])]
+    out[["target", "started"]] = [targets[j][h - 1] for j, h in zip(out["job"], out["h"])]
     out["kind"] = [turns[j][0] for j in out["job"]]
     out["made"] = [turns[j][1].strftime("%Y-%m-%dT%H:%MZ") for j in out["job"]]
-    return out.dropna(subset="target")
+    started = out["started"].astype(bool)
+    return out[~started], out[started]
+
+
+def add_started(begun):
+    """Save what all models said about periods that had started. Shown, never scored."""
+    if begun.empty:
+        return
+    saved = forecast.read_started()
+    turns = set(zip(begun["kind"], begun["made"]))
+    saved = saved[[turn in turns for turn in zip(saved["kind"], saved["made"])]]
+    ours = saved[saved["model"].isin(R_MODELS) & ~saved["model"].isin(begun["model"])]
+    forecast.save_started(complete(pd.concat([begun, ours]), saved[saved["model"] == "chronos"]))
 
 
 def complete(entries, live):
@@ -157,13 +172,14 @@ def enter(series, now):
             turns.append((kind, pd.Timestamp(made), len(series[kind])))
     if not turns:
         return
-    entries = run_r(series, turns, len(turns))
+    entries, begun = run_r(series, turns, len(turns))
     live = pd.concat([
         log[(log["kind"] == kind) & (log["made"] == made.strftime("%Y-%m-%dT%H:%MZ"))] for kind, made, _ in turns
     ])
     rows = complete(entries, live)
     path = DATA / f"competition-{now.year}.csv"
     rows.to_csv(path, mode="a", header=not path.exists(), index=False, lineterminator="\n")
+    add_started(begun)
     print(rows.groupby(["kind", "model"]).size().to_string())
 
 
@@ -189,7 +205,8 @@ def replay(series, processes):
         first = live[(live["kind"] == kind) & (live["made"] == made)]["target"].min()
         assert label(kind, targets[skip]) == first, (kind, made)
         turns.append((kind, now, len(past)))
-    fresh = run_r(series, turns, min(processes, len(turns)), missing)
+    fresh, begun = run_r(series, turns, min(processes, len(turns)), missing)
+    add_started(begun)
     before = old[old["model"].isin(R_MODELS) & ~old["model"].isin(missing)]
     before = before[[pair in {(k, t.strftime("%Y-%m-%dT%H:%MZ")) for k, t, _ in turns}
                      for pair in zip(before["kind"], before["made"])]]
@@ -271,7 +288,7 @@ def write_page_data(series):
     entries = {
         kind: {
             model: forecast.recent_origins(
-                kind, *(d[(d["kind"] == kind) & (d["model"] == model)] for d in (live, replayed))
+                kind, *(d[(d["kind"] == kind) & (d["model"] == model)] for d in (live, replayed)), model
             )
             for model in VERSIONS if model != "chronos"
         }
@@ -298,7 +315,7 @@ def main():
     now = pd.Timestamp.now(tz="UTC")
     if args.test:
         turns = [(kind, now, len(filled[kind])) for kind in KINDS]
-        ran = run_r(filled, turns, len(turns)).groupby(["kind", "model"]).size()
+        ran = run_r(filled, turns, len(turns))[0].groupby(["kind", "model"]).size()
         print(ran.to_string())
         missing = {(k, m) for k in KINDS for m in R_MODELS} - set(ran.index)
         if missing:

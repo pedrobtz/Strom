@@ -32,6 +32,7 @@ p { margin: 0; }
 .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 12px; }
 .filter label { display: inline-flex; align-items: center; gap: 8px; }
 select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; }
+#source { font-size: 1rem; } /* iPhones zoom in on menus with smaller text */
 .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .key { display: inline-block; width: 16px; height: 2px; background: var(--series); border-radius: 1px; }
@@ -247,7 +248,7 @@ function forecastPoints(kind, data, origin) {
   return Array.from({ length: before + origin.p50.length }, (_, i) => {
     const t = start + (i - before) * step, k = i - before;
     const p = { t, actual: data.actual.values[Math.round((t - first) / step)] ?? undefined };
-    return k < 0 ? p : { ...p, lo: origin.p10[k], mid: origin.p50[k], hi: origin.p90[k] };
+    return k < 0 ? p : { ...p, scored: k >= (origin.started ?? 0), lo: origin.p10[k], mid: origin.p50[k], hi: origin.p90[k] };
   });
 }
 function drawForecast(kind, data, origin) {
@@ -262,8 +263,8 @@ function drawForecast(kind, data, origin) {
   const { lo, hi, ticks } = scale(
     Math.min(usual[Math.floor(usual.length * .01)], ...seen),
     Math.max(usual[Math.floor(usual.length * .99)], ...seen));
-  /* An hourly value is the mean of its hour, so it is drawn as a flat step over that hour. */
-  const wide = hourly ? step : 0;
+  /* A value covers its whole hour, day or week, so it is drawn as a flat step over that time. */
+  const wide = step;
   const t0 = pts[0].t, t1 = pts.at(-1).t + wide;
   const x = t => f.left + (t - t0) / (t1 - t0) * (f.right - f.left);
   const y = v => f.bottom - (v - lo) / (hi - lo) * (f.bottom - f.top);
@@ -273,19 +274,20 @@ function drawForecast(kind, data, origin) {
   const base = pts.findLast(p => p.mid === undefined && p.actual !== undefined && p.t + step <= made);
   const ahead = pts.filter(p => p.mid !== undefined);
   if (base) ahead.unshift({ t: base.t + wide, joint: true, lo: base.actual, mid: base.actual, hi: base.actual });
+  const weight = f.w < 480 ? 1.5 : 2;
   /* Break the line where a period is missing. */
   const runs = pts.filter(p => p.actual !== undefined).reduce((r, p) => {
     if (r.length && p.t - r.at(-1).at(-1).t < step * 1.5) r.at(-1).push(p); else r.push([p]);
     return r;
   }, []);
-  const path = (ps, k) => ps.flatMap(p => (wide && !p.joint ? [p.t, p.t + wide] : [p.t]).map(t => `${x(t).toFixed(1)},${y(p[k]).toFixed(1)}`));
+  const path = (ps, k) => ps.flatMap(p => (p.joint ? [p.t] : [p.t, p.t + wide]).map(t => `${x(t).toFixed(1)},${y(p[k]).toFixed(1)}`));
   svgEl("path", { d: "M" + path(ahead, "hi").join("L") + "L" + path(ahead, "lo").reverse().join("L") + "Z", fill: "var(--forecast-band)" }, f.svg);
   yAxis(f, ticks, y);
   /* All of the forecast line is to the right of this mark, also when data arrived late. */
   const mx = x(ahead[0].t);
   svgEl("line", { x1: mx, x2: mx, y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, f.svg);
   svgEl("text", { x: mx, y: f.top - 8, "text-anchor": "middle" }, f.svg, "Forecast starts");
-  const line = (ps, k, color) => svgEl("path", { d: "M" + path(ps, k).join("L"), fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
+  const line = (ps, k, color) => svgEl("path", { d: "M" + path(ps, k).join("L"), fill: "none", stroke: color, "stroke-width": weight, "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
   line(ahead, "mid", "var(--forecast)");
   runs.forEach(r => line(r, "actual", "var(--series)"));
   const marks = pts.filter(p => !hourly || show(p.t, { hour: "2-digit", hourCycle: "h23" }) === "00");
@@ -357,12 +359,14 @@ function startForecast(live, test, board, entries) {
     $("origin-kind").textContent = (i === last ? "Latest forecast. " : "") + (origin.saved
       ? "Saved at that time and not changed since."
       : "Reconstructed: the same model, run later on the data available at that time.");
-    const done = forecastPoints(kind, data, origin).filter(p => p.mid !== undefined && p.actual !== undefined);
+    const done = forecastPoints(kind, data, origin).filter(p => p.scored && p.actual !== undefined);
+    const begun = origin.started ?? 0, due = origin.p50.length - begun;
+    if (begun) $("origin-kind").textContent += ` The first ${begun === 1 ? names[kind] : `${begun} ${names[kind]}s`} had already started by then and ${begun === 1 ? "is" : "are"} not scored.`;
     const error = 100 * sum(done.map(p => Math.abs(p.mid - p.actual) / p.actual)) / done.length;
     const inside = done.filter(p => p.actual >= p.lo && p.actual <= p.hi).length;
     $("origin-result").textContent = done.length
       ? `Off by ${error.toFixed(1)}% on average; ${inside} of ${done.length} ${names[kind]}${done.length === 1 ? "" : "s"} inside the 80% range.`
-        + (done.length < origin.p50.length ? ` ${origin.p50.length - done.length} still to come.` : "")
+        + (done.length < due ? ` ${due - done.length} still to come.` : "")
       : "Nothing to compare with yet.";
     $("origin-latest").disabled = i === last;
     drawForecast(kind, data, origin);

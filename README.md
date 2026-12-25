@@ -39,6 +39,8 @@ Each forecast has a median and an 80% range. `data/forecasts-YYYY.csv` is an
 append-only log: a forecast is written once, only for periods that have not started,
 and is never changed. The page compares the log with what happened: average error,
 error of the baseline, and how often the actual value fell inside the range.
+A forecast starts right after the last known value. Periods that had already started when
+it was made are in `data/started.csv`: the chart shows them, and they are never scored.
 `data/replayed.csv` holds what the same method would have said on earlier mornings,
 rebuilt with `forecast.py --replay`. The slider shows these as "reconstructed"; they
 are never scored, and saved forecasts replace them day by day. `data/backtest.json` holds the same scores for a test on the past 12 months.
