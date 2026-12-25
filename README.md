@@ -46,7 +46,7 @@ If newer data arrives later, all models forecast again from it. The page shows t
 (`data/update.csv`) until the next saved forecast. It is never scored: the first one counts.
 `data/replayed.csv` holds what the same method would have said on earlier mornings,
 rebuilt with `forecast.py --replay`. The slider shows these as "reconstructed"; they
-are never scored, and saved forecasts replace them day by day. `data/backtest.json` holds the same scores for a test on the past 12 months.
+are never scored as live, and saved forecasts replace them day by day. `data/backtest.json` holds the same scores for a test on the past 12 months.
 
 ## Leaderboard
 
@@ -55,7 +55,7 @@ Chronos with a GAM and LightGBM (both in R), the average of the three, LightGBM 
 temperature, the average of that and Chronos, and "same as last week", for the hourly and
 daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
 same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
-A model that misses its turn misses that day. Places are given after 28 scored mornings.
+A model that misses its turn misses that day. The ranking covers the last 90 days.
 
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
@@ -69,8 +69,8 @@ affect the ranking.
 
 Settings are frozen. To change a model, raise its version in `competition.py`: it then
 starts a new record. `data/competition-replayed.csv.gz` holds simulated entries for past
-days (`competition.py --replay`), which are ranked separately and decide the top model until
-the live results can. Weekly forecasts come from Chronos only.
+days (`competition.py --replay`). They fill the 90 days until live days replace them one by
+one, and the page says how many of each there are. Weekly forecasts come from Chronos only.
 
 ## Benchmark
 
