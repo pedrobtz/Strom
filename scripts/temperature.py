@@ -4,6 +4,7 @@ One national series: the average of eight cities, roughly weighted by population
 data/temperature-YYYY.csv holds past temperatures (UTC hour, degrees Celsius).
 Forecasts are fetched when needed: Open-Meteo keeps what was forecast 1 to 7 days
 ahead, so past mornings can be repeated with the forecasts of that time.
+data/weather-forecasts.csv keeps the ones the models used, for the page.
 """
 
 import json
@@ -33,9 +34,14 @@ CITIES = [
 ]
 LEADS = range(1, 8)  # days ahead
 BIAS_DAYS = 30
+SAVED = DATA / "weather-forecasts.csv"
+KEEP = pd.Timedelta(days=100)  # a little more than the slider shows
+# Seconds between tries. The limit on requests is per address, and GitHub's are shared:
+# a refusal usually passes within minutes.
+WAITS = (20, 60, 120, 240)
 
 
-def fetch(url, start, end, variables, tries=3):
+def fetch(url, start, end, variables):
     query = urllib.parse.urlencode({
         "latitude": ",".join(str(c[0]) for c in CITIES),
         "longitude": ",".join(str(c[1]) for c in CITIES),
@@ -45,15 +51,17 @@ def fetch(url, start, end, variables, tries=3):
         "timezone": "GMT",
     }, safe=",")
     request = urllib.request.Request(f"{url}?{query}", headers={"User-Agent": "strom-data-updater"})
-    for attempt in range(tries):
+    for wait in (*WAITS, None):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 places = json.load(response)
             break
-        except (urllib.error.URLError, TimeoutError):
-            if attempt == tries - 1:
+        except (urllib.error.URLError, TimeoutError) as error:
+            code = getattr(error, "code", None)
+            if wait is None or (code and code < 500 and code != 429):  # asking again will not help
                 raise
-            time.sleep(10 * 2**attempt)
+            print(f"Open-Meteo: {error}; trying again in {wait} seconds", flush=True)
+            time.sleep(wait)
     total = 0
     for place, (_, _, weight) in zip(places, CITIES, strict=True):
         hourly = pd.DataFrame(place["hourly"])
@@ -63,7 +71,7 @@ def fetch(url, start, end, variables, tries=3):
 
 
 def read_past():
-    files = sorted(DATA.glob("temperature-*.csv"))
+    files = sorted(DATA.glob("temperature-2*.csv"))
     if not files:
         return pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
     raw = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
@@ -107,3 +115,15 @@ def known_at(made, past, forecasts):
     if np.isnan(values).any() or seen.index[-1] < hour - pd.Timedelta(hours=3):
         raise ValueError(f"temperature is incomplete for {made}")
     return pd.concat([seen, pd.Series(values, index=ahead)])
+
+
+def read_saved():
+    return pd.read_csv(SAVED) if SAVED.exists() else pd.DataFrame(columns=["made", "kind", "target", "celsius"])
+
+
+def save_forecasts(rows):
+    """Keep the temperature forecasts that the models used: [made, kind, target, celsius]."""
+    both = pd.concat([read_saved(), pd.DataFrame(rows, columns=["made", "kind", "target", "celsius"])])
+    both = both.drop_duplicates(["made", "kind", "target"]).sort_values(["kind", "made", "target"])
+    made = pd.to_datetime(both["made"], utc=True)
+    both[made > made.max() - KEEP].to_csv(SAVED, index=False, lineterminator="\n", float_format="%.1f")

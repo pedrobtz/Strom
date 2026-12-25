@@ -59,6 +59,8 @@ A model that misses its turn misses that day. Places are given after 28 scored m
 
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
+The strip below the chart shows measured temperature and those forecasts, which are kept
+for the slider in `data/weather-forecasts.csv`.
 
 "Big changes" is the same score on the periods where Chronos, the GAM and LightGBM together
 expected the load to differ from last week by a fixed percentage (`BIG_CHANGE`). They are
