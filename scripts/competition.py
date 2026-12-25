@@ -48,6 +48,12 @@ REPLAYED = DATA / "competition-replayed.csv.gz"
 MIN_MORNINGS = 28
 # Neighbouring forecasts share days, so they are resampled in blocks of mornings.
 BLOCK = {"hourly": 7, "daily": 14}
+# A big change: these models together expect the load to differ from last week by at least
+# this many percent. Known in advance, so it does not favour models that always predict
+# drama. The cutoffs mark the top 20% in the two-year benchmark, and stay fixed.
+EXPECTED_BY = ["chronos", "gam", "lightgbm"]
+BIG_CHANGE = {"hourly": 8.5, "daily": 5.7}
+MIN_BIG_DAYS = 28
 
 
 def temperature_for(kind, made, index, steps, past, forecasts):
@@ -200,6 +206,11 @@ def pinball(actual, value, q):
     return np.maximum(q * (actual - value), (q - 1) * (actual - value))
 
 
+def forecast_day(kind, target):
+    """The Swiss day a period belongs to."""
+    return pd.Timestamp(target).tz_convert(ZONE).date() if kind == "hourly" else target
+
+
 def rank(rows, kind, actual):
     """Score all models on the periods that every one of them forecast."""
     rows = rows[(rows["kind"] == kind) & (rows["version"] == rows["model"].map(VERSIONS))]
@@ -213,6 +224,11 @@ def rank(rows, kind, actual):
     rows["loss"] = sum(pinball(a, rows[b], q) for b, q in zip(BANDS, (0.1, 0.5, 0.9))) / 3
     rows["error"] = (rows["p50"] - a).abs() / a * 100
     rows["inside"] = (a >= rows["p10"]) & (a <= rows["p90"])
+    middle = rows.pivot_table(index=["made", "target"], columns="model", values="p50")
+    change = (middle[EXPECTED_BY].mean(axis=1) / middle["naive"] - 1).abs() * 100
+    big = change.index[change >= BIG_CHANGE[kind]]
+    big_loss = rows.set_index(["made", "target"]).loc[big].groupby("model")["loss"].sum()
+    big_days = len({forecast_day(kind, target) for target in big.get_level_values("target")})
     loss = rows.pivot_table(index="made", columns="model", values="loss", aggfunc="sum").sort_index()
     total = loss.sum()
     order = total.sort_values(kind="stable").index
@@ -234,12 +250,15 @@ def rank(rows, kind, actual):
             "gain": round(float(1 - total[model] / total["naive"]) * 100),
             "inside": round(float(mine["inside"].mean()) * 100),
             "behind": clear,
+            # Extra information, not part of the ranking. Empty until there are enough cases.
+            "big": round(float(1 - big_loss[model] / big_loss["naive"]) * 100) if big_days >= MIN_BIG_DAYS else None,
         })
     return {
         "mornings": n,
         "from": loss.index[0][:10],
         "to": loss.index[-1][:10],
         "ranked": n >= MIN_MORNINGS,
+        "big_days": big_days,
         "table": table,
     }
 
@@ -259,7 +278,7 @@ def write_page_data(series):
         for kind in KINDS
     }
     (DATA / "entries.json").write_text(json.dumps(entries, separators=(",", ":")) + "\n")
-    board = {"needed": MIN_MORNINGS, "entered": {}, "live": {}, "simulated": {}}
+    board = {"needed": MIN_MORNINGS, "needed_big": MIN_BIG_DAYS, "big_change": BIG_CHANGE, "entered": {}, "live": {}, "simulated": {}}
     for kind in KINDS:
         actual = {label(kind, t): v for t, v in series[kind].dropna().items()}
         board["entered"][kind] = int(live[live["kind"] == kind]["made"].nunique())

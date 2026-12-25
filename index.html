@@ -78,6 +78,9 @@ dd { margin: 0 0 6px; }
   #board th, #board td { padding: 8px 4px; }
   #board td span { display: none; }
 }
+@media (max-width: 385px) { /* no room for every column */
+  #board th:nth-child(5), #board td:nth-child(5) { display: none; }
+}
 footer { margin-top: 32px; }
 footer p + p { margin-top: 8px; }
 a { color: inherit; }
@@ -129,6 +132,7 @@ a { color: inherit; }
       <p id="verdict"></p>
       <details><summary>How to read it</summary><dl class="muted">
         <dt>Better than last week</dt><dd>Decides the ranking. How much a model improves on repeating last week, judging its forecast and its 80% range together (pinball loss).</dd>
+        <dt>Big changes</dt><dd>The same measure, only where a big change was expected: Chronos, GAM and LightGBM together forecast at least <span id="big-cutoff"></span> more or less than last week. Compare models with each other here, not with the first score: repeating last week usually does badly on such days. It does not affect the ranking and stays empty until <span id="big-needed"></span> such days have been scored.</dd>
         <dt>Average error</dt><dd>How far the middle forecast was off.</dd>
         <dt>Inside 80% range</dt><dd>How often the actual value fell in the range. The ideal is 80%.</dd>
         <dt>Live and simulated</dt><dd>Live results count only forecasts saved before the period started. Simulated results repeat past days with the data that would have been available then. Live results decide the top model once enough have been scored.</dd>
@@ -362,6 +366,10 @@ function startForecast(live, test, board, entries) {
   }
   function drawBoard() {
     const kind = $("horizon").value, source = $("source").value, result = board[source][kind], host = $("board");
+    if (board.big_change) {
+      $("big-cutoff").textContent = `${board.big_change[kind]}%`;
+      $("big-needed").textContent = board.needed_big;
+    }
     $("board-sub").textContent = result ? `${source === "live" ? "Saved" : "Reconstructed"} forecasts from ${result.mornings} ${result.mornings === 1 ? "day" : "days"}, ${dayText(result.from)} to ${dayText(result.to)}, by ${names[kind]}.` : "";
     if (!result) {
       host.replaceChildren();
@@ -370,8 +378,9 @@ function startForecast(live, test, board, entries) {
         : "The live competition has not started yet. See the simulated results meanwhile.";
       return;
     }
-    table(host, ["#", "Model", "Better than last week", "Average error", "Inside 80% range"], result.table.map((row, i) => [
-      result.ranked ? i + 1 : "–", "", row.model === "naive" ? "–" : (row.gain < 0 ? "−" : "+") + Math.abs(row.gain) + "%", row.error.toFixed(1) + "%", row.inside + "%"]));
+    const better = (row, value) => row.model === "naive" || value == null ? "–" : (value < 0 ? "−" : "+") + Math.abs(value) + "%";
+    table(host, ["#", "Model", "Better than last week", "Big changes", "Average error", "Inside 80% range"], result.table.map((row, i) => [
+      result.ranked ? i + 1 : "–", "", better(row, row.gain), better(row, row.big), row.error.toFixed(1) + "%", row.inside + "%"]));
     result.table.forEach((row, i) => {
       const tr = host.querySelectorAll("tbody tr")[i], cell = tr.children[1];
       const button = htmlEl("button", "name", cell, MODELS[row.model][0]);
