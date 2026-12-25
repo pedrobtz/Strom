@@ -41,6 +41,18 @@ error of the baseline, and how often the actual value fell inside the range.
 rebuilt with `forecast.py --replay`. The slider shows these as "reconstructed"; they
 are never scored, and saved forecasts replace them day by day. `data/backtest.json` holds the same scores for a test on the past 12 months.
 
+## Leaderboard
+
+<https://pedrobtz.github.io/Strom/leaderboard/> ranks the live model against a GAM,
+LightGBM (both in R), the average of the three, and "same as last week", for the hourly
+and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
+same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
+A model that misses its turn misses that day. Places are given after 28 scored mornings.
+
+Settings are frozen. To change a model, raise its version in `competition.py`: it then
+starts a new record. `data/competition-replayed.csv.gz` holds simulated entries for past
+mornings (`competition.py --replay`), which are ranked separately.
+
 ## Benchmark
 
 [Which model forecasts best?](https://pedrobtz.github.io/Strom/benchmark/) compares this
@@ -54,6 +66,7 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 python scripts/update_data.py            # last 14 days; --since 2015 for everything
 python scripts/forecast.py               # forecast once per day, then score
+python scripts/competition.py --test     # run the competing models (needs R, mgcv, lightgbm)
 python scripts/forecast.py --backtest    # test on the past 12 months
 python scripts/update_cantons.py         # only when a new month is out
 python3 -m http.server 8000              # then open http://localhost:8000

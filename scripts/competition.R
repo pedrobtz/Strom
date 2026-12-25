@@ -1,0 +1,43 @@
+# The R entrants of the live competition, called by competition.py.
+# Usage: Rscript scripts/competition.R <folder with jobs> <part> <number of parts>
+#
+# Settings are frozen: the ones chosen in the benchmark. To change a model, also raise
+# its version in competition.py, so that it starts a new record.
+
+source("benchmark/models.R")
+entrants <- list(
+  naive = list(hourly = list(), daily = list()),
+  gam = list(hourly = list(window = 2 * 8760, k = 12), daily = list(window = 8 * 365, k = 20)),
+  lightgbm = list(
+    hourly = list(window = 4 * 8760, leaves = 63, leaf_size = 200, rounds = 200),
+    daily = list(window = 7 * 365, leaves = 31, leaf_size = 100, rounds = 200)
+  )
+)
+
+args <- commandArgs(trailingOnly = TRUE)
+folder <- args[1]
+jobs <- read.csv(file.path(folder, "jobs.csv"))
+jobs <- jobs[(seq_len(nrow(jobs)) - 1) %% as.integer(args[3]) == as.integer(args[2]), ]
+series <- list()
+for (kind in unique(jobs$kind)) {
+  d <- read.csv(file.path(folder, paste0(kind, ".csv")))
+  d$time <- if (kind == "hourly") as.POSIXct(d$time, format = "%Y-%m-%dT%H:%MZ", tz = "UTC") else as.Date(d$time)
+  series[[kind]] <- d
+}
+
+rows <- list()
+for (i in seq_len(nrow(jobs))) {
+  job <- jobs[i, ]
+  known <- series[[job$kind]][seq_len(job$n), ]
+  for (model in names(entrants)) {
+    # One failing model must not stop the others.
+    tryCatch({
+      p <- fitters[[model]](known, job$steps, entrants[[model]][[job$kind]])
+      stopifnot(all(dim(p) == c(job$steps, 3)), all(is.finite(p)))
+      rows[[length(rows) + 1]] <- data.frame(
+        job = job$job, model = model, h = seq_len(job$steps), p10 = p[, 1], p50 = p[, 2], p90 = p[, 3]
+      )
+    }, error = \(e) cat(sprintf("::warning::%s (%s) failed: %s\n", model, job$kind, conditionMessage(e))))
+  }
+}
+if (length(rows)) write.csv(do.call(rbind, rows), file.path(folder, paste0("out-", args[2], ".csv")), row.names = FALSE)
