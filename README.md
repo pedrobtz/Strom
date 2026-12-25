@@ -9,7 +9,7 @@ what happened.
 
 `index.html` is a static page with no build step. A GitHub Action
 ([update.yml](.github/workflows/update.yml)) refreshes the files in `data/` every
-morning, and again in the afternoon in case a source was down. If the hourly load
+morning, and again in the afternoon for newer data, or in case a source was down. If the hourly load
 cannot be fetched, the forecast uses the data already saved, up to five days old.
 
 ## Data
@@ -42,6 +42,8 @@ and is never changed. The page compares the log with what happened: average erro
 error of the baseline, and how often the actual value fell inside the range.
 A forecast starts right after the last known value. Periods that had already started when
 it was made are in `data/started.csv`: the chart shows them, and they are never scored.
+If newer data arrives later, all models forecast again from it. The page shows this update
+(`data/update.csv`) until the next saved forecast. It is never scored: the first one counts.
 `data/replayed.csv` holds what the same method would have said on earlier mornings,
 rebuilt with `forecast.py --replay`. The slider shows these as "reconstructed"; they
 are never scored, and saved forecasts replace them day by day. `data/backtest.json` holds the same scores for a test on the past 12 months.

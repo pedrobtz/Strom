@@ -3,7 +3,8 @@
 Run right after forecast.py. The R models (competition.R) forecast the same periods
 from the same data as the live model, and join it in an append-only log,
 data/competition-YYYY.csv. If they miss their turn they miss that day: a forecast
-made later would have seen more data. data/leaderboard.json and
+made later would have seen more data. When forecast.py updates its forecast with newer
+data, they do so too, in data/update.csv: shown, never scored. data/leaderboard.json and
 data/entries.json are derived for the page.
 
 Usage:
@@ -183,6 +184,26 @@ def enter(series, now):
     print(rows.groupby(["kind", "model"]).size().to_string())
 
 
+def enter_update(series, now):
+    """Follow the live model when it has made its forecast again from newer data."""
+    update = forecast.read_update()
+    turns = []
+    for kind in KINDS:
+        mine = update[update["kind"] == kind]
+        made = mine[mine["model"] == "chronos"]["made"].max()
+        if pd.isna(made) or now - pd.Timestamp(made) > SAME_RUN:
+            continue
+        if not (mine[mine["model"] != "chronos"]["made"] == made).any():
+            turns.append((kind, pd.Timestamp(made), len(series[kind])))
+    if not turns:
+        return
+    entries, begun = run_r(series, turns, len(turns))
+    kinds = [turn[0] for turn in turns]
+    live = update[(update["model"] == "chronos") & update["kind"].isin(kinds)]
+    forecast.save_update(complete(pd.concat([entries, begun]), live))
+    print(f"Updated with newer data, not scored: {', '.join(kinds)}")
+
+
 def replay(series, processes):
     replayed, log, entered = pd.read_csv(DATA / "replayed.csv"), forecast.read_log(), read_competition()
     log = log[~log["made"].str[:10].isin([*replayed["made"].str[:10], *entered["made"].str[:10]])]
@@ -326,6 +347,7 @@ def main():
         replay(filled, args.processes)
     else:
         enter(filled, now)
+        enter_update(filled, now)
     write_page_data(observed)
 
 
