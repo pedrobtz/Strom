@@ -55,6 +55,11 @@ A model that misses its turn misses that day. Places are given after 28 scored m
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
 
+"Big changes" is the same score on the periods where Chronos, the GAM and LightGBM together
+expected the load to differ from last week by a fixed percentage (`BIG_CHANGE`). They are
+chosen from the forecasts, not from what happened. It is extra information and does not
+affect the ranking.
+
 Settings are frozen. To change a model, raise its version in `competition.py`: it then
 starts a new record. `data/competition-replayed.csv.gz` holds simulated entries for past
 days (`competition.py --replay`), which are ranked separately and decide the top model until
