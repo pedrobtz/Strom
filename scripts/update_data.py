@@ -4,37 +4,55 @@ Writes one small file per year, data/load-YYYY.csv, with the columns
 `time` (UTC, start of the hour) and `mw` (average load in megawatts).
 Uses only the standard library.
 
+The source is energy-charts.info. While it is down, missing hours come from the
+ENTSO-E Transparency Platform if the environment variable ENTSOE_TOKEN is set, and
+energy-charts.info replaces them when it is back within 14 days.
+
 Usage:
   update_data.py              refresh the last 14 days (sources revise recent hours)
   update_data.py --since 2015 download the full history from that year
+  update_data.py --check-backup only compare ENTSO-E with the saved data
 """
 
 import argparse
 import csv
 import json
+import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from statistics import median
 
 API = "https://api.energy-charts.info/public_power?country=ch&start={}&end={}"
+BACKUP_API = "https://web-api.tp.entsoe.eu/api"
+SWITZERLAND = "10YCH-SWISSGRIDZ"
 DATA = Path(__file__).resolve().parent.parent / "data"
 # Anything outside this range is a reporting error, not Swiss demand.
 PLAUSIBLE_MW = (2_500, 13_500)
+# The backup is used only if it matches the saved hours this closely (median difference).
+MAX_BACKUP_DIFFERENCE = 0.03
+MIN_SHARED_HOURS = 48
 
 
 class SourceDown(Exception):
     """The API did not answer properly, which it usually does again later."""
 
 
-def get_json(url, tries=5):
+class BackupUnusable(Exception):
+    """ENTSO-E gave no data, or data that does not fit what is saved."""
+
+
+def get(url, tries=5):
     request = urllib.request.Request(url, headers={"User-Agent": "strom-data-updater"})
     for attempt in range(tries):
         try:
             with urllib.request.urlopen(request, timeout=90) as response:
-                return json.load(response)
+                return response.read()
         except (urllib.error.URLError, TimeoutError) as error:
             code = getattr(error, "code", None)
             permanent = code is not None and code != 429 and code < 500
@@ -47,7 +65,7 @@ def get_json(url, tries=5):
 
 def fetch_hours(start, end):
     """Return {hour start (UTC): mean MW}, for complete hours only."""
-    payload = get_json(API.format(start, end))
+    payload = json.loads(get(API.format(start, end)))
     stamps = payload["unix_seconds"]
     load = next(p["data"] for p in payload["production_types"] if p["name"] == "Load")
     if len(stamps) < 2 or len(stamps) != len(load):
@@ -61,6 +79,85 @@ def fetch_hours(start, end):
         datetime.fromtimestamp(hour * 3600, timezone.utc): sum(v) / len(v)
         for hour, v in buckets.items()
         if len(v) == per_hour
+    }
+
+
+def parse_entsoe(xml):
+    """Return {hour start (UTC): mean MW} from an ENTSO-E load document."""
+    root = ET.fromstring(xml)
+    for element in root.iter():
+        element.tag = element.tag.split("}")[-1]  # the namespace changes between versions
+    buckets = defaultdict(dict)
+    for series in root.iter("TimeSeries"):
+        # In curve type A03, a point that repeats the previous value is left out.
+        repeats = series.findtext("curveType") == "A03"
+        for period in series.iter("Period"):
+            minutes = {"PT15M": 15, "PT30M": 30, "PT60M": 60, "PT1H": 60}[period.findtext("resolution")]
+            start, end = (
+                datetime.fromisoformat(period.findtext(f"timeInterval/{edge}").replace("Z", "+00:00"))
+                for edge in ("start", "end")
+            )
+            points = {int(p.findtext("position")): float(p.findtext("quantity")) for p in period.iter("Point")}
+            value = None
+            for i in range(round((end - start) / timedelta(minutes=minutes))):
+                value = points.get(i + 1, value if repeats else None)
+                if value is not None and PLAUSIBLE_MW[0] <= value <= PLAUSIBLE_MW[1]:
+                    moment = start + timedelta(minutes=minutes * i)
+                    buckets[moment.replace(minute=0)][moment.minute] = (value, minutes)
+    now = datetime.now(timezone.utc)
+    return {
+        hour: sum(value for value, _ in parts.values()) / len(parts)
+        for hour, parts in buckets.items()
+        if sum(minutes for _, minutes in parts.values()) == 60 and hour + timedelta(hours=1) <= now
+    }
+
+
+def fetch_backup_hours(start, end, token):
+    """Return ENTSO-E's hours, after checking them against the saved ones."""
+    query = {
+        "securityToken": token,
+        "documentType": "A65",  # total load
+        "processType": "A16",  # realised
+        "outBiddingZone_Domain": SWITZERLAND,
+        "periodStart": f"{start:%Y%m%d}0000",
+        "periodEnd": f"{end + timedelta(days=1):%Y%m%d}0000",
+    }
+    try:
+        hours = parse_entsoe(get(f"{BACKUP_API}?{urllib.parse.urlencode(query)}", tries=3))
+    except urllib.error.HTTPError as error:
+        raise BackupUnusable(f"HTTP {error.code}") from None  # keep the token out of the log
+    except (SourceDown, ET.ParseError, KeyError, ValueError, TypeError, AttributeError) as error:
+        raise BackupUnusable(f"{type(error).__name__}: {error}") from None
+    if not hours:
+        raise BackupUnusable("no load values")
+    saved = read_saved(range(start.year, end.year + 1))
+    differences = [mw / saved[hour] - 1 for hour, mw in hours.items() if hour in saved]
+    if len(differences) < MIN_SHARED_HOURS:
+        raise BackupUnusable(f"only {len(differences)} hours to compare with the saved data")
+    typical = median(abs(d) for d in differences)
+    print(
+        f"ENTSO-E: {len(hours)} hours, latest {max(hours):%Y-%m-%d %H:%M} UTC; {len(differences)} shared with "
+        f"the saved data, median difference {median(differences):+.1%} (absolute {typical:.1%})"
+    )
+    if typical > MAX_BACKUP_DIFFERENCE:
+        raise BackupUnusable(f"it differs from the saved data by {typical:.1%}")
+    return hours
+
+
+def use_backup(start, end, token):
+    """Fill the hours we do not have; never replace a value from the main source."""
+    hours = fetch_backup_hours(start, end, token)
+    saved = read_saved(range(start.year, end.year + 1))
+    new = {hour: mw for hour, mw in hours.items() if hour not in saved}
+    save(new)
+    print(f"Added {len(new)} hours from ENTSO-E")
+
+
+def read_saved(years):
+    return {
+        datetime.strptime(moment, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc): float(mw)
+        for year in years
+        for moment, mw in read_year(DATA / f"load-{year}.csv").items()
     }
 
 
@@ -87,9 +184,17 @@ def save(hours):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--since", type=int, metavar="YEAR")
+    parser.add_argument("--check-backup", action="store_true")
     args = parser.parse_args()
+    token = os.environ.get("ENTSOE_TOKEN", "").strip()
     DATA.mkdir(exist_ok=True)
     today = datetime.now(timezone.utc).date()
+    if args.check_backup:
+        if not token:
+            print("::warning::ENTSOE_TOKEN is not set, so the backup source was not tested")
+            return
+        fetch_backup_hours(today - timedelta(days=30), today, token)
+        return
     if args.since:
         spans = [
             (date(y, 1, 1), min(date(y, 12, 31), today))
@@ -106,7 +211,14 @@ def main():
             if args.since:
                 raise
             # Not fatal: forecast.py works from the data we have and fails if it is too old.
-            print(f"::warning::energy-charts.info is unavailable ({error}); keeping the existing data")
+            print(f"::warning::energy-charts.info is unavailable ({error})")
+            if not token:
+                print("::warning::ENTSOE_TOKEN is not set; keeping the existing data")
+                return
+            try:
+                use_backup(start, end, token)
+            except BackupUnusable as problem:
+                print(f"::warning::ENTSO-E cannot be used ({problem}); keeping the existing data")
             return
         if not hours:
             raise ValueError(f"No load values for {start} to {end}")
