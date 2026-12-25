@@ -137,7 +137,7 @@ a { color: inherit; }
         <div class="plot why" id="why"></div>
         <details><summary>What the colours mean</summary><dl class="muted">
           <dt>Time of year</dt><dd>What the model has learned about this part of the year. Around Christmas it includes some of the holiday effect.</dd>
-          <dt id="why-calendar"></dt><dd>Working days, weekends, public holidays and the days around New Year<span id="why-hour"></span>.</dd>
+          <dt id="why-calendar"></dt><dd>Working days, weekends, public holidays, bridge days (one working day between a holiday and a weekend) and the days around New Year<span id="why-hour"></span>.</dd>
           <dt>Temperature</dt><dd>The temperature forecast for up to 7 days, then what is normal for the season.</dd>
           <dt>Recent load</dt><dd>The last days and weeks, and the same time last year.</dd>
           <dt>How to read it</dt><dd>These parts (SHAP values) add up to the forecast. They show how the model got there, not what causes electricity use. Inputs that change together, such as season and temperature, share the effect between them.</dd>
@@ -513,9 +513,9 @@ const madeText = o => new Date(stamp(o.made)).toLocaleString("en-GB", { timeZone
 const MODELS = {
   chronos: ["Chronos-2-small", "Pretrained foundation model"],
   gam: ["GAM", "Smooth curves for hour, type of day and season"],
-  lightgbm: ["LightGBM", "Boosted trees"],
+  lightgbm: ["LightGBM", "Boosted trees that know bridge days"],
   average: ["Average of the three", "Mean of Chronos, GAM and LightGBM"],
-  lightgbm_temperature: ["LightGBM + temperature", "Boosted trees that also see the temperature forecast"],
+  lightgbm_temperature: ["LightGBM + temperature", "The same, and it sees the temperature forecast"],
   average_temperature: ["Average with temperature", "Mean of Chronos and LightGBM + temperature"],
   naive: ["Same as last week", "The bar to beat"],
 };

@@ -31,10 +31,12 @@ from forecast import DATA, ZONE, history, horizon, label
 
 ROOT = DATA.parent
 KINDS = ["hourly", "daily"]
-# Raise a version when a model changes: it then starts a new record.
+# Raise a version when a model changes, and those of its averages: it then starts a new
+# record. Run --replay after that, to simulate its past days again.
+# Version 2: LightGBM knows bridge days.
 VERSIONS = {
-    "chronos": 1, "gam": 1, "lightgbm": 1, "average": 1, "naive": 1,
-    "lightgbm_temperature": 1, "average_temperature": 1,
+    "chronos": 1, "gam": 1, "lightgbm": 2, "average": 2, "naive": 1,
+    "lightgbm_temperature": 2, "average_temperature": 2,
 }
 AVERAGES = {
     "average": ["chronos", "gam", "lightgbm"],
@@ -171,12 +173,21 @@ def save_why(rows, turns, targets):
     WHY.write_text(json.dumps(saved, separators=(",", ":")) + "\n")
 
 
-def add_started(begun):
-    """Save what all models said about periods that had started. Shown, never scored."""
+def add_started(begun, replace=False):
+    """Save what all models said about periods that had started. Shown, never scored.
+
+    `replace` is for a replay: a changed model then also replaces its earlier version here.
+    """
     if begun.empty:
         return
     saved = forecast.read_started()
     turns = set(zip(begun["kind"], begun["made"]))
+    if replace:
+        fresh = set(begun["model"])
+        fresh |= {name for name, members in AVERAGES.items() if fresh & set(members)}
+        text = pd.read_csv(forecast.STARTED, dtype=str)
+        stale = text["model"].isin(fresh) & np.array([turn in turns for turn in zip(text["kind"], text["made"])])
+        text[~stale].to_csv(forecast.STARTED, index=False, lineterminator="\n")
     saved = saved[[turn in turns for turn in zip(saved["kind"], saved["made"])]]
     ours = saved[saved["model"].isin(R_MODELS) & ~saved["model"].isin(begun["model"])]
     forecast.save_started(complete(pd.concat([begun, ours]), saved[saved["model"] == "chronos"]))
@@ -206,6 +217,11 @@ def read_competition():
     if not files:
         return pd.DataFrame(columns=COLUMNS)
     return pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
+
+
+def current(rows):
+    """Leave out what earlier versions of a model said."""
+    return rows[rows["version"].astype(int) == rows["model"].map(VERSIONS)]
 
 
 def enter(series, now):
@@ -253,11 +269,13 @@ def enter_update(series, now):
 
 
 def replay(series, processes):
-    replayed, log, entered = pd.read_csv(DATA / "replayed.csv"), forecast.read_log(), read_competition()
+    replayed, log, entered = pd.read_csv(DATA / "replayed.csv"), forecast.read_log(), current(read_competition())
+    # A live day counts only if all models of today entered it. Otherwise it is simulated.
+    entered = entered[entered.groupby(["kind", "made"])["model"].transform("nunique") == len(VERSIONS)]
     log = log[~log["made"].str[:10].isin([*replayed["made"].str[:10], *entered["made"].str[:10]])]
     live = pd.concat([replayed, log])
     live = live[live["kind"].isin(KINDS)]
-    old = pd.read_csv(REPLAYED) if REPLAYED.exists() else pd.DataFrame(columns=COLUMNS)
+    old = current(pd.read_csv(REPLAYED, dtype=str)) if REPLAYED.exists() else pd.DataFrame(columns=COLUMNS)
     # Run only what is missing, so that a new model can join without repeating the others.
     known = set(zip(old["kind"], old["made"], old["model"]))
     pairs = live[["kind", "made"]].drop_duplicates()
@@ -275,7 +293,7 @@ def replay(series, processes):
         assert label(kind, targets[skip]) == first, (kind, made)
         turns.append((kind, now, len(past)))
     fresh, begun = run_r(series, turns, min(processes, len(turns)), missing)
-    add_started(begun)
+    add_started(begun, replace=True)
     before = old[old["model"].isin(R_MODELS) & ~old["model"].isin(missing)]
     before = before[[pair in {(k, t.strftime("%Y-%m-%dT%H:%MZ")) for k, t, _ in turns}
                      for pair in zip(before["kind"], before["made"])]]
@@ -283,7 +301,7 @@ def replay(series, processes):
     rows = rows[[key not in known for key in zip(rows["kind"], rows["made"], rows["model"])]]
     print(f"{len(turns)} forecasts replayed")
     if len(old):
-        rows = pd.concat([pd.read_csv(REPLAYED, dtype=str), rows.astype(str)])
+        rows = pd.concat([old, rows.astype(str)])
     # No timestamp in the archive, so an unchanged replay is an unchanged file.
     rows.to_csv(REPLAYED, index=False, lineterminator="\n", compression={"method": "gzip", "mtime": 0})
 
@@ -362,8 +380,7 @@ def rank(rows, kind, actual):
 
 
 def write_page_data(series):
-    live = read_competition()
-    live = live[live["version"] == live["model"].map(VERSIONS)]
+    live = current(read_competition())
     replayed = pd.read_csv(REPLAYED)
     # The live model's own forecasts are in forecast.json.
     entries = {

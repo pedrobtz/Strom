@@ -22,6 +22,14 @@ swiss_holidays <- function(years) {
   as.Date(unlist(lapply(years, \(y) c(as.Date(paste0(y, "-", fixed)), easter(y) + moving))))
 }
 
+# A bridge day is a working day alone between a holiday and a weekend: many people take it off.
+is_bridge <- function(date) {
+  years <- as.POSIXlt(date)$year + 1900
+  holidays <- swiss_holidays((min(years) - 1):(max(years) + 1))
+  off <- \(x) x %in% holidays | as.POSIXlt(x)$wday %in% c(0, 6)
+  !off(date) & off(date - 1) & off(date + 1) & ((date - 1) %in% holidays | (date + 1) %in% holidays)
+}
+
 calendar <- function(time) {
   hourly <- inherits(time, "POSIXct")
   local <- if (hourly) as.POSIXlt(time, tz = "Europe/Zurich") else as.POSIXlt(time, tz = "UTC")
@@ -35,6 +43,7 @@ calendar <- function(time) {
     wday = local$wday,
     doy = local$yday + 1,
     holiday = as.integer(holiday),
+    bridge = as.integer(is_bridge(date)),
     yearend = as.integer(md >= "12-24" | md <= "01-02"),
     type = factor(ifelse(holiday, "Holiday", day),
                   levels = c("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Holiday"))
@@ -179,8 +188,15 @@ temperature_rows <- function(temperature, cal, known, n, h) {
   cbind(temp = ifelse(far, normal[n + h], temperature[n + h]), slow = recent, change = recent - trailing(7 * day)[n])
 }
 
+# Whether the day is a bridge day, and whether the same weekday of the last known week was one.
+bridge_rows <- function(cal, n, h) {
+  week <- if (length(unique(cal$hour)) > 1) 168 else 7
+  cbind(bridge = cal$bridge[n + h], was_bridge = cal$bridge[n + h - week * ceiling(h / week)])
+}
+
 # `temperature`, if given, covers the known past and the steps ahead (NA beyond the forecast).
-fit_lightgbm <- function(d, steps, setting, temperature = NULL) {
+# The live models also know bridge days; the 12-month benchmark was run without them.
+fit_lightgbm <- function(d, steps, setting, temperature = NULL, bridge = FALSE) {
   hourly <- inherits(d$time, "POSIXct")
   y <- log(d$y); n <- length(y)
   cal <- calendar(c(d$time, ahead(d, steps)))
@@ -192,6 +208,10 @@ fit_lightgbm <- function(d, steps, setting, temperature = NULL) {
     stopifnot(length(temperature) == n + steps)
     train$x <- cbind(train$x, temperature_rows(temperature, cal, n, grid$n, grid$h))
     new$x <- cbind(new$x, temperature_rows(temperature, cal, n, rep(n, steps), seq_len(steps)))
+  }
+  if (bridge) {
+    train$x <- cbind(train$x, bridge_rows(cal, grid$n, grid$h))
+    new$x <- cbind(new$x, bridge_rows(cal, rep(n, steps), seq_len(steps)))
   }
   target <- y[grid$n + grid$h] - train$level
   why <- NULL
@@ -215,7 +235,7 @@ fit_lightgbm <- function(d, steps, setting, temperature = NULL) {
 # values, summed over related inputs. Together they give exactly the forecast.
 reasons <- c(
   doy = "season", hour = "calendar", wday = "calendar", holiday = "calendar", yearend = "calendar",
-  was_holiday = "calendar", temp = "temperature", slow = "temperature", change = "temperature"
+  was_holiday = "calendar", bridge = "calendar", was_bridge = "calendar", temp = "temperature", slow = "temperature", change = "temperature"
 )
 explain_lightgbm <- function(fit, x) {
   parts <- predict(fit, x, type = "contrib") # one column per input, then the average forecast
