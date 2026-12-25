@@ -62,6 +62,11 @@ seasonal normal after that. If Open-Meteo is down they sit out, and that day is 
 The strip below the chart shows measured temperature and those forecasts, which are kept
 for the slider in `data/weather-forecasts.csv`.
 
+"Why this forecast?" shows what moved a LightGBM forecast away from the mean of the last 7
+days: the season, the calendar, temperature and recent load. These are the SHAP values of
+the middle forecast, converted to MW or GWh so that they add up to it. `data/why.json` keeps
+them for the last 100 days. The other models have no such chart.
+
 "Big changes" is the same score on the periods where Chronos, the GAM and LightGBM together
 expected the load to differ from last week by a fixed percentage (`BIG_CHANGE`). They are
 chosen from the forecasts, not from what happened. It is extra information and does not

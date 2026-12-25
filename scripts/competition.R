@@ -14,6 +14,8 @@ entrants <- list(
   )
 )
 
+REASONS <- c("season", "calendar", "recent", "temperature")
+
 # The same model with three temperature columns added.
 entrants$lightgbm_temperature <- entrants$lightgbm
 
@@ -29,6 +31,7 @@ for (kind in unique(jobs$kind)) {
 }
 
 rows <- list()
+why <- list()
 for (i in seq_len(nrow(jobs))) {
   job <- jobs[i, ]
   known <- series[[job$kind]][seq_len(job$n), ]
@@ -46,7 +49,13 @@ for (i in seq_len(nrow(jobs))) {
       rows[[length(rows) + 1]] <- data.frame(
         job = job$job, model = model, h = seq_len(job$steps), p10 = p[, 1], p50 = p[, 2], p90 = p[, 3]
       )
+      if (!is.null(attr(p, "why"))) {
+        w <- as.data.frame(attr(p, "why"))
+        w$temperature <- if (is.null(w$temperature)) NA else w$temperature
+        why[[length(why) + 1]] <- cbind(job = job$job, model = model, h = seq_len(job$steps), w[c("level", REASONS)])
+      }
     }, error = \(e) cat(sprintf("::warning::%s (%s) failed: %s\n", model, job$kind, conditionMessage(e))))
   }
 }
 if (length(rows)) write.csv(do.call(rbind, rows), file.path(folder, paste0("out-", args[2], ".csv")), row.names = FALSE)
+if (length(why)) write.csv(do.call(rbind, why), file.path(folder, paste0("why-", args[2], ".csv")), row.names = FALSE, na = "")

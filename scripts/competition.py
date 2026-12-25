@@ -45,6 +45,9 @@ SAME_RUN = pd.Timedelta(minutes=30)
 COLUMNS = ["made", "kind", "model", "version", "target", "p10", "p50", "p90"]
 BANDS = ["p10", "p50", "p90"]
 REPLAYED = DATA / "competition-replayed.csv.gz"
+REASONS = ["season", "calendar", "temperature", "recent"]
+WHY = DATA / "why.json"
+KEEP_WHY = pd.Timedelta(days=100)  # a little more than the slider shows
 # Ranks are withheld until this many mornings have been scored.
 MIN_MORNINGS = 28
 RANKED_DAYS = 90  # the ranking looks this far back
@@ -126,13 +129,46 @@ def run_r(series, turns, processes, models=R_MODELS, keep=True):
         if not parts:
             raise SystemExit("No R model produced a forecast")
         out = pd.concat([pd.read_csv(p) for p in parts], ignore_index=True)
+        why = [pd.read_csv(p) for p in sorted(folder.glob("why-*.csv"))]
     if keep and used:
         temperature.save_forecasts(used)
     out[["target", "started"]] = [targets[j][h - 1] for j, h in zip(out["job"], out["h"])]
+    if keep and why:
+        save_why(pd.concat(why, ignore_index=True).merge(out[["job", "model", "h", "p50"]]), turns, targets)
     out["kind"] = [turns[j][0] for j in out["job"]]
     out["made"] = [turns[j][1].strftime("%Y-%m-%dT%H:%MZ") for j in out["job"]]
     started = out["started"].astype(bool)
     return out[~started], out[started]
+
+
+def save_why(rows, turns, targets):
+    """Keep why the LightGBM models forecast what they did, for the page.
+
+    Per forecast: the mean load of the last week, and how far each group of inputs moves the
+    forecast away from it, in MW or GWh. The parts add up to the forecast.
+    """
+    saved = json.loads(WHY.read_text()) if WHY.exists() else {}
+    for (job, model), part in rows.groupby(["job", "model"]):
+        kind, made, _ = turns[job]
+        part = part.sort_values("h")
+        level = part["level"].iloc[0]
+        effects = part[REASONS].dropna(axis=1)
+        # The model works in logarithms: share the difference in proportion to its effects.
+        total = effects.sum(axis=1)
+        effects = effects.mul(level * np.expm1(total) / total.where(total != 0, 1), axis=0)
+        # Usually zero. It is not when the middle forecast had crossed an edge of the range.
+        effects["recent"] += part["p50"] - level - effects.sum(axis=1)
+        digits = 0 if kind == "hourly" else 1
+        saved.setdefault(kind, {}).setdefault(model, {})[made.strftime("%Y-%m-%dT%H:%MZ")] = {
+            "start": targets[job][0][0],
+            "level": round(level, digits),
+            **{name: [round(v, digits) for v in effects[name]] for name in effects},
+        }
+    for models in saved.values():
+        newest = max(pd.Timestamp(made) for forecasts in models.values() for made in forecasts)
+        for model, forecasts in models.items():
+            models[model] = {m: w for m, w in sorted(forecasts.items()) if newest - pd.Timestamp(m) < KEEP_WHY}
+    WHY.write_text(json.dumps(saved, separators=(",", ":")) + "\n")
 
 
 def add_started(begun):

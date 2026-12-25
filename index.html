@@ -13,6 +13,7 @@
   --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
   --series: #257de0; --forecast: #f47230; --forecast-band: #fde3d6;
   --weekend: rgba(140,200,75,.2); --holiday: rgba(20,105,75,.24); /* light green, and a deep alpine green */
+  --season: #4a3aa7; --calendar: #eda100; --warmth: #c23a6b; --recent: #b4b3ab;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -32,6 +33,10 @@ select { font: inherit; color: inherit; background: var(--surface); border: 1px 
 .key.forecast-area { height: 12px; background: var(--forecast-band); border-radius: 2px; }
 .key.weekend, .key.holiday { height: 12px; background: var(--weekend); border-radius: 2px; }
 .key.holiday { background: var(--holiday); }
+.key.season, .key.calendar, .key.warmth, .key.recent { height: 12px; border-radius: 2px; background: var(--season); }
+.key.calendar { background: var(--calendar); }
+.key.warmth { background: var(--warmth); }
+.key.recent { background: var(--recent); }
 .slider { margin-top: 16px; }
 .slider-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .slider input { display: block; width: 100%; height: 28px; margin: 4px 0 6px; accent-color: var(--series); cursor: pointer; touch-action: pan-y; }
@@ -39,8 +44,11 @@ button { font: inherit; font-size: .875rem; color: inherit; background: var(--su
 button:disabled { opacity: .45; cursor: default; }
 .plot { position: relative; margin-top: 12px; height: 340px; }
 .plot.strip { height: 176px; margin-top: 4px; }
+.plot.why { height: 240px; }
+#why-part { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; }
+#why-part details { margin-top: 8px; }
 #temperature-part { margin-top: 12px; }
-#temperature-part h3 { font-size: .875rem; font-weight: 600; margin: 0; }
+h3 { font-size: .875rem; font-weight: 600; margin: 0; }
 .plot svg { display: block; width: 100%; height: 100%; border-radius: 4px; }
 .plot svg:focus-visible, .slider input:focus-visible, button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible, .scroll:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
 .plot text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -122,6 +130,19 @@ a { color: inherit; }
         <p class="muted" id="score"></p>
       </div>
       <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="forecast-table"></div></details>
+      <div id="why-part" hidden>
+        <h3>Why this forecast?</h3>
+        <p class="muted" id="why-note"></p>
+        <div class="legend muted" id="why-legend"></div>
+        <div class="plot why" id="why"></div>
+        <details><summary>What the colours mean</summary><dl class="muted">
+          <dt>Time of year</dt><dd>What the model has learned about this part of the year. Around Christmas it includes some of the holiday effect.</dd>
+          <dt id="why-calendar"></dt><dd>Working days, weekends, public holidays and the days around New Year<span id="why-hour"></span>.</dd>
+          <dt>Temperature</dt><dd>The temperature forecast for up to 7 days, then what is normal for the season.</dd>
+          <dt>Recent load</dt><dd>The last days and weeks, and the same time last year.</dd>
+          <dt>How to read it</dt><dd>These parts (SHAP values) add up to the forecast. They show how the model got there, not what causes electricity use. Inputs that change together, such as season and temperature, share the effect between them.</dd>
+        </dl></details>
+      </div>
     </section>
     <section class="card" id="leaderboard">
       <h2>Leaderboard</h2>
@@ -412,6 +433,81 @@ function drawForecast(kind, data, origin, axes, temperature) {
 }
 
 
+/* What moves a forecast away from the last week's mean load: bars stacked above and below zero. */
+const REASONS = { season: ["Time of year", "season"], calendar: ["", "calendar"], temperature: ["Temperature", "warmth"], recent: ["Recent load", "recent"] };
+const signed = (v, digits) => (v < 0 ? "−" : "+") + fmt(Math.abs(v), digits);
+const reasonName = (k, hourly) => (k === "calendar" ? (hourly ? "Hour, weekday and holidays" : "Weekday and holidays") : REASONS[k][0]);
+/* One axis for all forecasts of a model, so that it does not jump with the slider. */
+function whyAxis(forecasts) {
+  let lo = 0, hi = 0;
+  for (const w of Object.values(forecasts)) {
+    w.recent.forEach((_, i) => {
+      const parts = Object.keys(REASONS).filter(k => w[k]).map(k => w[k][i]);
+      lo = Math.min(lo, sum(parts.filter(v => v < 0)));
+      hi = Math.max(hi, sum(parts.filter(v => v > 0)));
+    });
+  }
+  const step = niceStep(hi - lo, 4), ticks = [];
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  for (let t = lo; t <= hi + step / 2; t += step) ticks.push(Math.round(t));
+  return { lo, hi, ticks };
+}
+function drawWhy(kind, why, axis) {
+  const hourly = kind === "hourly", digits = hourly ? 0 : 1, unit = hourly ? "MW" : "GWh";
+  const step = STEP[kind], used = Object.keys(REASONS).filter(k => why[k]);
+  $("why-note").textContent = `How far each part moves the forecast up or down from the average of the last 7 days known, ${fmt(why.level, digits)} ${unit}. The black line is the total.`;
+  $("why-calendar").textContent = reasonName("calendar", hourly);
+  $("why-hour").textContent = hourly ? ", and the hour of the day" : "";
+  $("why-legend").replaceChildren(...used.map(k => {
+    const item = htmlEl("span");
+    htmlEl("i", "key " + REASONS[k][1], item);
+    item.append(reasonName(k, hourly));
+    return item;
+  }));
+  const pts = why.recent.map((_, i) => ({ t: stamp(why.start) + i * step, parts: used.map(k => why[k][i]) }));
+  pts.forEach(p => { p.total = sum(p.parts); });
+  markDays(kind, pts);
+  const f = frame($("why"), `Stacked bar chart, ${kind}: how much each group of inputs moves the forecast up or down.`, 50);
+  f.top = 8;
+  const t0 = pts[0].t, t1 = pts.at(-1).t + step;
+  const x = t => f.left + (t - t0) / (t1 - t0) * (f.right - f.left);
+  const y = v => f.bottom - (v - axis.lo) / (axis.hi - axis.lo) * (f.bottom - f.top);
+  const show = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: hourly ? "Europe/Zurich" : "UTC", ...o }).format(t);
+  axis.ticks.forEach(v => {
+    svgEl("line", { x1: f.left, x2: f.right, y1: y(v), y2: y(v), stroke: "var(--grid)" }, f.svg);
+    svgEl("text", { x: f.left - 8, y: y(v) + 4, "text-anchor": "end" }, f.svg, v ? signed(v, 0) : "0");
+  });
+  const wide = x(t0 + step) - x(t0), gap = Math.min(wide * .25, 8);
+  for (const p of pts) {
+    let up = 0, down = 0;
+    used.forEach((k, i) => {
+      const v = p.parts[i], from = v < 0 ? down : up, to = from + v;
+      if (v < 0) down = to; else up = to;
+      const high = Math.abs(y(from) - y(to));
+      if (high > .2) svgEl("rect", { x: x(p.t) + gap / 2, width: wide - gap, y: Math.min(y(from), y(to)), height: high, fill: `var(--${REASONS[k][1]})`, stroke: "var(--surface)", "stroke-width": wide > 12 && high > 3 ? 1 : 0 }, f.svg);
+    });
+  }
+  svgEl("line", { x1: f.left, x2: f.right, y1: y(0), y2: y(0), stroke: "var(--ink-2)" }, f.svg);
+  /* The line has a white edge, to stand out from the bars. */
+  stepLine(f, x, y, step, "var(--surface)", 4)(pts, "total");
+  stepLine(f, x, y, step, "var(--ink)", f.w < 480 ? 1.5 : 2)(pts, "total");
+  dates(f, pts, x, hourly, show);
+  const title = p => show(p.t, { weekday: "short", day: "numeric", month: "short", ...(hourly ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : { year: "numeric" }) }) + (p.day ? ` · ${p.day}` : "");
+  const middle = p => x(p.t + step / 2);
+  const hair = svgEl("line", { y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", visibility: "hidden" }, f.svg);
+  interact(f, pts.length,
+    px => Math.floor((px - f.left) / wide),
+    i => {
+      const p = pts[i];
+      hair.setAttribute("x1", middle(p)); hair.setAttribute("x2", middle(p)); hair.setAttribute("visibility", "visible");
+      showTip(f, middle(p), title(p), [
+        ...used.map((k, j) => [signed(p.parts[j], digits), reasonName(k, hourly), REASONS[k][1]]),
+        [`${fmt(why.level + p.total, digits)} ${unit}`, `forecast (${signed(p.total, digits)})`, null]]);
+    },
+    () => hair.setAttribute("visibility", "hidden"));
+}
+
+
 const madeText = o => new Date(stamp(o.made)).toLocaleString("en-GB", { timeZone: "Europe/Zurich", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 const MODELS = {
@@ -431,7 +527,7 @@ const temperatureNote = (model, known) => "Average of eight cities. "
     : "The temperature forecast of that moment is not available.");
 
 /* board and entries may be null: the page then shows the live model only. No temperature, no strip. */
-function startForecast(live, test, board, entries, temperature) {
+function startForecast(live, test, board, entries, temperature, why) {
   /* Data can be newer than a cached page: leave out models that this page does not know. */
   for (const result of Object.values(board?.ranking ?? {})) if (result) result.table = result.table.filter(row => row.model in MODELS);
   const ranking = kind => (entries && board?.ranking?.[kind]?.table.map(row => row.model)) || ["chronos"];
@@ -446,6 +542,7 @@ function startForecast(live, test, board, entries, temperature) {
   let model = "chronos";
   const axes = Object.fromEntries(["hourly", "daily", "weekly"].map(kind =>
     [kind, fixedAxes(live[kind], [live[kind].origins, ...Object.values(entries?.[kind] ?? {})].flat(), temperature?.[kind])]));
+  const whyAxes = {};
   const names = { hourly: "hour", daily: "day", weekly: "week" };
   const slider = $("origin");
   let shown = null;   // date of the chosen forecast; null means the latest
@@ -475,6 +572,9 @@ function startForecast(live, test, board, entries, temperature) {
     if (temperature) $("temperature-note").textContent = temperatureNote(model, origin.made in temperature[kind].forecasts);
     document.querySelectorAll(".free").forEach(e => { e.hidden = kind === "weekly"; });
     drawForecast(kind, data, origin, axes[kind], temperature);
+    const all = why?.[kind]?.[model], reasons = all?.[origin.made];
+    $("why-part").hidden = !reasons;
+    if (reasons) drawWhy(kind, reasons, whyAxes[kind + model] ??= whyAxis(all));
   }
   function drawBoard() {
     const kind = $("horizon").value, result = board.ranking[kind], host = $("board");
@@ -546,7 +646,7 @@ async function loadJson(url) {
   return res.json();
 }
 const optional = url => loadJson(url).catch(e => { console.error(e); return null; });
-Promise.all([loadJson("data/forecast.json"), loadJson("data/backtest.json"), optional("data/leaderboard.json"), optional("data/entries.json"), optional("data/temperature.json")]).then(files => startForecast(...files)).catch(e => {
+Promise.all([loadJson("data/forecast.json"), loadJson("data/backtest.json"), optional("data/leaderboard.json"), optional("data/entries.json"), optional("data/temperature.json"), optional("data/why.json")]).then(files => startForecast(...files)).catch(e => {
   console.error(e);
   $("content").hidden = true;
   $("status").hidden = false;

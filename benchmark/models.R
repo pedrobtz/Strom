@@ -194,6 +194,7 @@ fit_lightgbm <- function(d, steps, setting, temperature = NULL) {
     new$x <- cbind(new$x, temperature_rows(temperature, cal, n, rep(n, steps), seq_len(steps)))
   }
   target <- y[grid$n + grid$h] - train$level
+  why <- NULL
   bands <- sapply(Q, \(q) {
     data <- lightgbm::lgb.Dataset(train$x, label = target)
     fit <- lightgbm::lgb.train(
@@ -202,9 +203,25 @@ fit_lightgbm <- function(d, steps, setting, temperature = NULL) {
            bagging_freq = 1, num_threads = 1, seed = 1, deterministic = TRUE, verbose = -1),
       data, nrounds = setting$rounds
     )
+    if (q == 0.5) why <<- tryCatch(explain_lightgbm(fit, new$x), error = \(e) NULL) # nice to have
     predict(fit, new$x)
   })
-  exp(new$level + t(apply(bands, 1, sort)))
+  p <- exp(new$level + t(apply(bands, 1, sort)))
+  if (!is.null(why)) attr(p, "why") <- cbind(level = exp(new$level), why)
+  p
+}
+
+# What moves the middle forecast away from the last week's mean, in log load. These are SHAP
+# values, summed over related inputs. Together they give exactly the forecast.
+reasons <- c(
+  doy = "season", hour = "calendar", wday = "calendar", holiday = "calendar", yearend = "calendar",
+  was_holiday = "calendar", temp = "temperature", slow = "temperature", change = "temperature"
+)
+explain_lightgbm <- function(fit, x) {
+  parts <- predict(fit, x, type = "contrib") # one column per input, then the average forecast
+  reason <- reasons[c(colnames(x), "average")]
+  reason[is.na(reason)] <- "recent"
+  t(rowsum(t(parts), unname(reason)))
 }
 
 # ---- settings ----
