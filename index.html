@@ -32,7 +32,6 @@ p { margin: 0; }
 .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 12px; }
 .filter label { display: inline-flex; align-items: center; gap: 8px; }
 select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; }
-#source { font-size: 1rem; } /* iPhones zoom in on menus with smaller text */
 .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .key { display: inline-block; width: 16px; height: 2px; background: var(--series); border-radius: 1px; }
@@ -59,7 +58,6 @@ table { border-collapse: collapse; width: 100%; font-size: .875rem; font-variant
 th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--grid); }
 th { position: sticky; top: 0; background: var(--surface); font-weight: 600; }
 th:first-child, td:first-child { text-align: left; }
-#leaderboard .filter { justify-content: space-between; margin-top: 0; }
 #board { overflow-x: auto; margin-top: 10px; }
 #board table { font-size: 1rem; }
 #board th { position: static; }
@@ -129,13 +127,7 @@ a { color: inherit; }
       <details><summary>Show as table</summary><div class="scroll" tabindex="0" id="forecast-table"></div></details>
     </section>
     <section class="card" id="leaderboard">
-      <div class="filter">
-        <h2>Leaderboard</h2>
-        <label class="muted">Results <select id="source">
-          <option value="live">Live</option>
-          <option value="simulated">Simulated</option>
-        </select></label>
-      </div>
+      <h2>Leaderboard</h2>
       <p class="muted" id="board-sub"></p>
       <div id="board"></div>
       <p id="verdict"></p>
@@ -145,12 +137,12 @@ a { color: inherit; }
         <dt>Average error</dt><dd>How far the middle forecast was off.</dd>
         <dt>Inside 80% range</dt><dd>How often the actual value fell in the range. The ideal is 80%.</dd>
         <dt>Temperature</dt><dd>The orange line is the temperature forecast available when the load forecast was made, up to 7 days ahead. When consumption data is late, it begins with the temperatures measured until then, which the models also knew.</dd>
-        <dt>Live and simulated</dt><dd>Live results count only forecasts saved before the period started. Simulated results repeat past days with the data that would have been available then. Live results decide the top model once enough have been scored.</dd>
+        <dt>Live and simulated days</dt><dd>On live days, forecasts were saved before the period started. Simulated days repeat the past with the data that would have been available then. They are weaker proof, because the models were chosen after seeing how they did in the past. Live days replace them one by one. All models are always scored on the same days.</dd>
       </dl></details>
     </section>
   </div>
   <footer class="muted">
-    <p>Every day all models forecast at the same moment from past consumption. Those marked “temperature” also use the temperature forecast of that moment for up to 7 days; the others do not see the weather. Each forecast is saved before the period starts and never changed. Reconstructed forecasts are only for looking back and never count in the live results. <a href="benchmark/">How the models work, and a 12-month test</a>.</p>
+    <p>Every day all models forecast at the same moment from past consumption. Those marked “temperature” also use the temperature forecast of that moment for up to 7 days; the others do not see the weather. Each forecast is saved before the period starts and never changed. Reconstructed forecasts of earlier days are marked as such, and count in the leaderboard as simulated days until live ones replace them. <a href="benchmark/">How the models work, and a 12-month test</a>.</p>
     <p>Data: Swiss grid load from <a href="https://www.energy-charts.info/">energy-charts.info</a> (CC BY 4.0). Missing or faulty daily totals: <a href="https://energiedashboard.admin.ch/">energy dashboard, Swiss Federal Office of Energy</a>. Temperature: <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), averaged over eight cities. <a href="https://github.com/pedrobtz/Strom">Code on GitHub</a>.</p>
   </footer>
 </main>
@@ -398,11 +390,8 @@ const temperatureNote = (model, known) => "Average of eight cities. "
 /* board and entries may be null: the page then shows the live model only. No temperature, no strip. */
 function startForecast(live, test, board, entries, temperature) {
   /* Data can be newer than a cached page: leave out models that this page does not know. */
-  for (const source of board ? [board.live, board.simulated] : [])
-    for (const result of Object.values(source)) if (result) result.table = result.table.filter(row => row.model in MODELS);
-  /* Live results decide the ranking once there are enough of them. */
-  const bestSource = kind => (board?.live[kind]?.ranked ? "live" : "simulated");
-  const ranking = kind => (board && entries && board[bestSource(kind)][kind]?.table.map(row => row.model)) || ["chronos"];
+  for (const result of Object.values(board?.ranking ?? {})) if (result) result.table = result.table.filter(row => row.model in MODELS);
+  const ranking = kind => (entries && board?.ranking?.[kind]?.table.map(row => row.model)) || ["chronos"];
   const originsOf = (kind, model) => (model === "chronos" ? live[kind].origins : entries[kind][model]);
   const dayOf = (kind, model) => originsOf(kind, model).at(-1)?.made.slice(0, 10) ?? "";
   /* The best model that has a forecast from the latest day; one that missed it would show an old one. */
@@ -442,19 +431,12 @@ function startForecast(live, test, board, entries, temperature) {
     drawForecast(kind, data, origin, temperature);
   }
   function drawBoard() {
-    const kind = $("horizon").value, source = $("source").value, result = board[source][kind], host = $("board");
+    const kind = $("horizon").value, result = board.ranking[kind], host = $("board");
     if (board.big_change) {
       $("big-cutoff").textContent = `${board.big_change[kind]}%`;
       $("big-needed").textContent = board.needed_big;
     }
-    $("board-sub").textContent = result ? `${source === "live" ? "Saved" : "Reconstructed"} forecasts from ${result.mornings} ${result.mornings === 1 ? "day" : "days"}, ${dayText(result.from)} to ${dayText(result.to)}, by ${names[kind]}.` : "";
-    if (!result) {
-      host.replaceChildren();
-      const n = board.entered[kind];
-      $("verdict").textContent = n ? `Forecasts from ${n} ${n === 1 ? "day" : "days"} saved. Scores appear once actual data arrives.`
-        : "The live competition has not started yet. See the simulated results meanwhile.";
-      return;
-    }
+    $("board-sub").textContent = `Based on ${result.mornings} days: ${result.live} live, ${result.mornings - result.live} simulated. ${dayText(result.from)} to ${dayText(result.to)}.`;
     const better = (row, value) => row.model === "naive" || value == null ? "–" : (value < 0 ? "−" : "+") + Math.abs(value) + "%";
     table(host, ["#", "Model", "Better than last week", "Big changes", "Average error", "Inside 80% range"], result.table.map((row, i) => [
       result.ranked ? i + 1 : "–", "", better(row, row.gain), better(row, row.big), row.error.toFixed(1) + "%", row.inside + "%"]));
@@ -498,13 +480,11 @@ function startForecast(live, test, board, entries, temperature) {
   }
   $("status").hidden = true;
   $("content").hidden = false;
-  const newKind = () => { if (board?.[bestSource($("horizon").value)]) $("source").value = bestSource($("horizon").value); pick(); };
-  $("horizon").addEventListener("change", newKind);
+  $("horizon").addEventListener("change", pick);
   $("model").addEventListener("change", () => { chosen = $("model").value; pick(); });
-  $("source").addEventListener("change", drawBoard);
   slider.addEventListener("input", move);
   $("origin-latest").addEventListener("click", () => { slider.value = slider.max; move(); });
-  newKind();
+  pick();
   let width = $("forecast").clientWidth;
   new ResizeObserver(() => {
     if ($("forecast").clientWidth === width) return;

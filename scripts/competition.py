@@ -12,8 +12,8 @@ Usage:
   competition.py --test    run every model once, save nothing
   competition.py --replay  add missing past days to data/competition-replayed.csv.gz: the
                            same models on the days the live model has a forecast for but
-                           the competition does not. Ranked separately. Delete the file
-                           first to rebuild it.
+                           the competition does not. They count in the ranking until live
+                           days replace them. Delete the file first to rebuild it.
 """
 
 import argparse
@@ -47,6 +47,7 @@ BANDS = ["p10", "p50", "p90"]
 REPLAYED = DATA / "competition-replayed.csv.gz"
 # Ranks are withheld until this many mornings have been scored.
 MIN_MORNINGS = 28
+RANKED_DAYS = 90  # the ranking looks this far back
 # Neighbouring forecasts share days, so they are resampled in blocks of mornings.
 BLOCK = {"hourly": 7, "daily": 14}
 # A big change: these models together expect the load to differ from last week by at least
@@ -260,14 +261,25 @@ def forecast_day(kind, target):
     return pd.Timestamp(target).tz_convert(ZONE).date() if kind == "hourly" else target
 
 
+def combine(live, replayed):
+    """Live days, and simulated ones where there is no live day with all models."""
+    day = [live["kind"], live["made"].str[:10]]
+    full = live[live.groupby(day)["model"].transform("nunique") == len(VERSIONS)]
+    days = set(zip(full["kind"], full["made"].str[:10]))
+    rest = replayed[[pair not in days for pair in zip(replayed["kind"], replayed["made"].str[:10])]]
+    return pd.concat([rest.assign(live=False), full.assign(live=True)], ignore_index=True)
+
+
 def rank(rows, kind, actual):
-    """Score all models on the periods that every one of them forecast."""
+    """Score all models on the periods that every one of them forecast, in the last 90 days."""
     rows = rows[(rows["kind"] == kind) & (rows["version"] == rows["model"].map(VERSIONS))]
     rows = rows.assign(actual=rows["target"].map(actual)).dropna(subset="actual")
     size = rows.groupby(["made", "target"])["model"].transform("nunique")
     rows = rows[size == len(VERSIONS)].copy()
     if rows.empty:
         return None
+    made = pd.to_datetime(rows["made"].str[:10])
+    rows = rows[made > made.max() - pd.Timedelta(days=RANKED_DAYS)].copy()
     rows[BANDS] = rows[BANDS].astype(float)
     a = rows["actual"]
     rows["loss"] = sum(pinball(a, rows[b], q) for b, q in zip(BANDS, (0.1, 0.5, 0.9))) / 3
@@ -304,6 +316,7 @@ def rank(rows, kind, actual):
         })
     return {
         "mornings": n,
+        "live": int(rows[rows["live"]]["made"].nunique()),
         "from": loss.index[0][:10],
         "to": loss.index[-1][:10],
         "ranked": n >= MIN_MORNINGS,
@@ -327,12 +340,11 @@ def write_page_data(series):
         for kind in KINDS
     }
     (DATA / "entries.json").write_text(json.dumps(entries, separators=(",", ":")) + "\n")
-    board = {"needed": MIN_MORNINGS, "needed_big": MIN_BIG_DAYS, "big_change": BIG_CHANGE, "entered": {}, "live": {}, "simulated": {}}
+    board = {"needed": MIN_MORNINGS, "needed_big": MIN_BIG_DAYS, "big_change": BIG_CHANGE, "ranking": {}}
+    both = combine(live, replayed)
     for kind in KINDS:
         actual = {label(kind, t): v for t, v in series[kind].dropna().items()}
-        board["entered"][kind] = int(live[live["kind"] == kind]["made"].nunique())
-        board["live"][kind] = rank(live, kind, actual)
-        board["simulated"][kind] = rank(replayed, kind, actual)
+        board["ranking"][kind] = rank(both, kind, actual)
     (DATA / "leaderboard.json").write_text(json.dumps(board, separators=(",", ":")) + "\n")
 
 
