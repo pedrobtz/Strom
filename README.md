@@ -1,7 +1,10 @@
 # Strom
 
-Electricity consumption in Switzerland, by day, year and canton, with a forecast
-that is scored in public: <https://pedrobtz.github.io/Strom/>
+A daily forecast of Swiss electricity load, scored in public:
+<https://pedrobtz.github.io/Strom/>
+
+A slider under the chart goes back to earlier forecasts and shows each one against
+what happened.
 
 `index.html` is a static page with no build step. A GitHub Action
 ([update.yml](.github/workflows/update.yml)) refreshes the files in `data/` every
@@ -12,15 +15,11 @@ cannot be fetched, the forecast uses the data already saved, up to five days old
 
 | Source | Used for |
 |---|---|
-| SFOE [ogd35](https://www.bfe-ogd.ch/ogd35/ogd35_schweizerische_elektrizitaetsbilanz_monatswerte.csv), monthly | Last 12 months, totals by year. Loaded live by the page |
-| SFOE [ogd103](https://www.bfe-ogd.ch/ogd103/ogd103_stromverbrauch_swissgrid_lv_und_endv.csv), daily | Switzerland by day and month. Loaded live by the page |
-| [Swissgrid energy statistic](https://www.swissgrid.ch/en/home/operation/grid-data/generation.html), 15 minutes | `data/cantons.csv`, one row per day in GWh, updated about monthly |
 | [energy-charts.info](https://www.energy-charts.info/), hourly, CC BY 4.0 | `data/load-YYYY.csv`, average MW per hour (UTC), input for the forecast |
+| [Swissgrid energy statistic](https://www.swissgrid.ch/en/home/operation/grid-data/generation.html), 15 minutes | `data/cantons.csv`, consumption by canton per day in GWh. Collected, not shown on the page |
 
-The SFOE figures are national consumption (*Landesverbrauch*): what consumers use
-plus grid losses. The hourly load is available the same day, but on average it runs
-4-11% above them, depending on the year. Forecasts are therefore scored against the
-hourly load only, never against the SFOE figures.
+The hourly load is available the same day, but on average it runs 4-11% above the
+official national consumption (*Landesverbrauch*), depending on the year.
 
 ## Forecast
 
@@ -38,7 +37,9 @@ Each forecast has a median and an 80% range. `data/forecasts-YYYY.csv` is an
 append-only log: a forecast is written once, only for periods that have not started,
 and is never changed. The page compares the log with what happened: average error,
 error of the baseline, and how often the actual value fell inside the range.
-`data/backtest.json` holds the same scores for a test on the past 12 months.
+`data/replayed.csv` holds what the same method would have said on earlier mornings,
+rebuilt with `forecast.py --replay`. The slider shows these as "reconstructed"; they
+are never scored, and saved forecasts replace them day by day. `data/backtest.json` holds the same scores for a test on the past 12 months.
 
 ## Run locally
 

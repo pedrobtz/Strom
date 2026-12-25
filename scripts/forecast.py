@@ -11,6 +11,8 @@ data/forecast.json is derived from the log and the load files for the web page.
 Usage:
   forecast.py             forecast (once per day) and score
   forecast.py --backtest  test the same method on the past year, data/backtest.json
+  forecast.py --replay    rebuild data/replayed.csv: what the same method would have
+                          said on past mornings, for the slider. Never scored.
 """
 
 import argparse
@@ -27,11 +29,12 @@ ZONE = "Europe/Zurich"
 CONTEXT = 8192  # the most history the model reads
 MAX_LAG = pd.Timedelta(days=5)
 SCORE_DAYS = {"hourly": 90, "daily": 90, "weekly": 365}
-# steps ahead; how many steps back the baseline looks; past periods on the chart
+# steps ahead; how many steps back the baseline looks; past periods on the chart;
+# how many days back the slider goes
 KINDS = {
-    "hourly": {"steps": 72, "season": 168, "show": 96},
-    "daily": {"steps": 14, "season": 7, "show": 42},
-    "weekly": {"steps": 8, "season": 52, "show": 26},
+    "hourly": {"steps": 72, "season": 168, "show": 96, "slider": 90},
+    "daily": {"steps": 14, "season": 7, "show": 42, "slider": 90},
+    "weekly": {"steps": 8, "season": 52, "show": 26, "slider": 364},
 }
 COLUMNS = ["made", "kind", "target", "p10", "p50", "p90", "baseline"]
 
@@ -89,7 +92,8 @@ def predict(model, contexts, steps):
     quantiles, _ = model.predict_quantiles(
         inputs, prediction_length=steps, quantile_levels=[0.1, 0.5, 0.9]
     )
-    return np.stack([np.sort(np.asarray(q).reshape(steps, 3), axis=1) for q in quantiles])
+    # Load cannot be negative, whatever the model makes of odd input.
+    return np.stack([np.sort(np.asarray(q).reshape(steps, 3), axis=1).clip(min=0) for q in quantiles])
 
 
 def baseline(values, steps, season):
@@ -108,12 +112,29 @@ def read_log():
     return pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
 
 
+def forecast_rows(model, kind, past, now):
+    """Forecast the periods of one series that start after `now`, as log rows."""
+    spec = KINDS[kind]
+    clock = now if kind == "hourly" else now.tz_convert(ZONE).tz_localize(None)
+    step = past.index.freq
+    targets = pd.date_range(past.index[-1] + step, periods=spec["steps"] + 200, freq=step)
+    skip = int((targets <= clock).sum())
+    steps = skip + spec["steps"]
+    values = past.to_numpy()
+    bands = predict(model, [values], steps)[0]
+    base = baseline(values, steps, spec["season"])
+    rows = []
+    for h in range(skip, steps):
+        numbers = [f"{v:.0f}" if kind == "hourly" else f"{v:.1f}" for v in (*bands[h], base[h])]
+        rows.append([now.strftime("%Y-%m-%dT%H:%MZ"), kind, label(kind, targets[h]), *numbers])
+    return rows
+
+
 def make_forecasts(series, now):
     log = read_log()
-    made = now.strftime("%Y-%m-%dT%H:%MZ")
     local_now = now.tz_convert(ZONE).tz_localize(None)
     model, rows, stale = None, [], []
-    for kind, spec in KINDS.items():
+    for kind in KINDS:
         past = history(series[kind])
         clock = now if kind == "hourly" else local_now
         step = past.index.freq
@@ -132,24 +153,69 @@ def make_forecasts(series, now):
         if done:
             print(f"{kind}: already forecast, left unchanged")
             continue
-        targets = pd.date_range(past.index[-1] + step, periods=spec["steps"] + 200, freq=step)
-        skip = int((targets <= clock).sum())
-        steps = skip + spec["steps"]
         model = model or load_model()
-        values = past.to_numpy()
-        bands = predict(model, [values], steps)[0]
-        base = baseline(values, steps, spec["season"])
-        for h in range(skip, steps):
-            low, mid, high = bands[h]
-            numbers = [f"{v:.0f}" if kind == "hourly" else f"{v:.1f}" for v in (low, mid, high, base[h])]
-            rows.append([made, kind, label(kind, targets[h]), *numbers])
-        print(f"{kind}: {spec['steps']} steps from {label(kind, targets[skip])}")
+        new = forecast_rows(model, kind, past, now)
+        rows += new
+        print(f"{kind}: {len(new)} steps from {new[0][2]}")
     if rows:
         path = DATA / f"forecasts-{now.year}.csv"
         pd.DataFrame(rows, columns=COLUMNS).to_csv(
             path, mode="a", header=not path.exists(), index=False, lineterminator="\n"
         )
     return stale
+
+
+def replay(series):
+    """Repeat past mornings with only the data that had arrived by then."""
+    model = load_model()
+    last = series["hourly"].last_valid_index().normalize()
+    rows = []
+    for kind, spec in KINDS.items():
+        for day in pd.date_range(last - pd.Timedelta(days=spec["slider"]), last, freq="D"):
+            now = day + pd.Timedelta(hours=4, minutes=43)  # the scheduled time
+            today = now.tz_convert(ZONE).tz_localize(None).normalize()
+            monday = today - pd.Timedelta(days=today.day_of_week)
+            if kind == "weekly" and today != monday:
+                continue
+            end = {
+                "hourly": now.floor("h") - pd.Timedelta(hours=5),
+                "daily": today - pd.Timedelta(days=1),
+                "weekly": monday - pd.Timedelta(days=7),
+            }[kind]
+            rows += forecast_rows(model, kind, history(series[kind].loc[:end]), now)
+    pd.DataFrame(rows, columns=COLUMNS).to_csv(DATA / "replayed.csv", index=False, lineterminator="\n")
+    print(f"{len(rows)} replayed steps")
+
+
+def slider_data(kind, series, saved):
+    """Everything the chart needs to show any recent forecast against what happened."""
+    spec, digits = KINDS[kind], 0 if kind == "hourly" else 1
+    path = DATA / "replayed.csv"
+    replayed = pd.read_csv(path) if path.exists() else pd.DataFrame(columns=COLUMNS)
+    replayed = replayed[replayed["kind"] == kind]
+    # A forecast that was really saved replaces the replay of the same day.
+    replayed = replayed[~replayed["made"].str[:10].isin(saved["made"].str[:10])]
+    both = pd.concat([replayed.assign(saved=False), saved.assign(saved=True)])
+    newest = pd.Timestamp(both["made"].max())
+    oldest = (newest - pd.Timedelta(days=spec["slider"])).strftime("%Y-%m-%d")
+    origins = []
+    for made, rows in both[both["made"] >= oldest].groupby("made"):
+        rows = rows.sort_values("target")
+        origins.append({
+            "made": made,
+            "saved": bool(rows["saved"].iloc[0]),
+            "start": rows["target"].iloc[0],
+            **{q: [round(v, digits) for v in rows[q].astype(float)] for q in ("p10", "p50", "p90")},
+        })
+    first = pd.Timestamp(origins[0]["start"]) - spec["show"] * series.index.freq
+    actual = series.loc[first : series.last_valid_index()]
+    return {
+        "actual": {
+            "start": label(kind, actual.index[0]),
+            "values": [None if np.isnan(v) else round(v, digits) for v in actual],
+        },
+        "origins": origins,
+    }
 
 
 def summarise(actual, low, mid, high, base):
@@ -167,25 +233,14 @@ def summarise(actual, low, mid, high, base):
 def write_page_data(series):
     log = read_log()
     page = {"model": MODEL}
-    for kind, spec in KINDS.items():
+    for kind in KINDS:
         actual = series[kind].dropna()
         known = {label(kind, t): v for t, v in actual.items()}
         rows = log[log["kind"] == kind].sort_values("made")
-        latest = rows[rows["made"] == rows["made"].max()]
         since = label(kind, actual.index[-1] - pd.Timedelta(days=SCORE_DAYS[kind]))
         scored = rows[rows["target"].isin(known) & (rows["target"] > since)]
-        # For the chart: the last forecast made before each past period.
-        final = scored.drop_duplicates("target", keep="last").sort_values("target").tail(spec["show"])
-        # Ahead: the newest forecast, plus an earlier one for the period now under way.
-        ahead = rows[rows["target"] > label(kind, actual.index[-1])]
-        ahead = ahead.drop_duplicates("target", keep="last").sort_values("target")
-        columns = ["target", "p10", "p50", "p90"]
-        digits = 0 if kind == "hourly" else 1
         page[kind] = {
-            "made": latest["made"].max() if len(latest) else None,
-            "actual": [[label(kind, t), round(v, digits)] for t, v in actual.tail(spec["show"]).items()],
-            "past": final[columns].values.tolist(),
-            "forecast": ahead[columns].values.tolist(),
+            **slider_data(kind, series[kind], rows),
             "score": summarise(
                 scored["target"].map(known).to_numpy(float),
                 *(scored[c].to_numpy(float) for c in ["p10", "p50", "p90", "baseline"]),
@@ -215,8 +270,13 @@ def backtest(series):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--backtest", action="store_true")
+    parser.add_argument("--replay", action="store_true")
     args = parser.parse_args()
     series = load_series()
+    if args.replay:
+        replay(series)
+        write_page_data(series)
+        return
     if args.backtest:
         backtest(series)
         return
