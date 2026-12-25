@@ -2,13 +2,7 @@
 # number of steps ahead and one setting, and returns a matrix with p10, p50, p90.
 # Everything is fitted on log load, so effects are percentages.
 
-suppressPackageStartupMessages({
-  library(fable)
-  library(feasts)
-  library(tsibble)
-  library(dplyr)
-  library(mgcv)
-})
+suppressPackageStartupMessages(library(mgcv))
 
 Q <- c(0.1, 0.5, 0.9)
 
@@ -71,6 +65,11 @@ fit_naive <- function(d, steps, setting) {
 # ---- ets ----
 # Exponential smoothing. Hourly load has two seasons, so STL removes them first.
 fit_ets <- function(d, steps, setting) {
+  suppressPackageStartupMessages({
+    library(fable)
+    library(feasts)
+    library(tsibble)
+  })
   hourly <- inherits(d$time, "POSIXct")
   x <- as_tsibble(tail(d[c("time", "y")], setting$window), index = time)
   model <- if (hourly) {

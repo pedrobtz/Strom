@@ -2733,19 +2733,24 @@ vertical-align: -.125em;
 <summary>R code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Exponential smoothing. Hourly load has two seasons, so STL removes them first.</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>fit_ets <span class="ot">&lt;-</span> <span class="cf">function</span>(d, steps, setting) {</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  hourly <span class="ot">&lt;-</span> <span class="fu">inherits</span>(d<span class="sc">$</span>time, <span class="st">&quot;POSIXct&quot;</span>)</span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">as_tsibble</span>(<span class="fu">tail</span>(d[<span class="fu">c</span>(<span class="st">&quot;time&quot;</span>, <span class="st">&quot;y&quot;</span>)], setting<span class="sc">$</span>window), <span class="at">index =</span> time)</span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>  model <span class="ot">&lt;-</span> <span class="cf">if</span> (hourly) {</span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">decomposition_model</span>(</span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>      <span class="fu">STL</span>(<span class="fu">log</span>(y) <span class="sc">~</span> <span class="fu">season</span>(<span class="dv">24</span>) <span class="sc">+</span> <span class="fu">season</span>(<span class="dv">168</span>), <span class="at">robust =</span> <span class="cn">TRUE</span>),</span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>      <span class="fu">ETS</span>(season_adjust <span class="sc">~</span> <span class="fu">season</span>(<span class="st">&quot;N&quot;</span>))</span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    )</span>
-<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>  } <span class="cf">else</span> {</span>
-<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">ETS</span>(<span class="fu">log</span>(y) <span class="sc">~</span> <span class="fu">season</span>(<span class="st">&quot;A&quot;</span>, <span class="at">period =</span> <span class="dv">7</span>))</span>
-<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>  }</span>
-<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>  fc <span class="ot">&lt;-</span> x <span class="sc">|&gt;</span> <span class="fu">model</span>(<span class="at">m =</span> model) <span class="sc">|&gt;</span> <span class="fu">forecast</span>(<span class="at">h =</span> steps)</span>
-<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">sapply</span>(Q, \(q) <span class="fu">quantile</span>(fc<span class="sc">$</span>y, q))</span>
-<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">suppressPackageStartupMessages</span>({</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="fu">library</span>(fable)</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">library</span>(feasts)</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">library</span>(tsibble)</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>  hourly <span class="ot">&lt;-</span> <span class="fu">inherits</span>(d<span class="sc">$</span>time, <span class="st">&quot;POSIXct&quot;</span>)</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">as_tsibble</span>(<span class="fu">tail</span>(d[<span class="fu">c</span>(<span class="st">&quot;time&quot;</span>, <span class="st">&quot;y&quot;</span>)], setting<span class="sc">$</span>window), <span class="at">index =</span> time)</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>  model <span class="ot">&lt;-</span> <span class="cf">if</span> (hourly) {</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">decomposition_model</span>(</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>      <span class="fu">STL</span>(<span class="fu">log</span>(y) <span class="sc">~</span> <span class="fu">season</span>(<span class="dv">24</span>) <span class="sc">+</span> <span class="fu">season</span>(<span class="dv">168</span>), <span class="at">robust =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>      <span class="fu">ETS</span>(season_adjust <span class="sc">~</span> <span class="fu">season</span>(<span class="st">&quot;N&quot;</span>))</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    )</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>  } <span class="cf">else</span> {</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    <span class="fu">ETS</span>(<span class="fu">log</span>(y) <span class="sc">~</span> <span class="fu">season</span>(<span class="st">&quot;A&quot;</span>, <span class="at">period =</span> <span class="dv">7</span>))</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>  }</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>  fc <span class="ot">&lt;-</span> x <span class="sc">|&gt;</span> <span class="fu">model</span>(<span class="at">m =</span> model) <span class="sc">|&gt;</span> <span class="fu">forecast</span>(<span class="at">h =</span> steps)</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">sapply</span>(Q, \(q) <span class="fu">quantile</span>(fc<span class="sc">$</span>y, q))</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 </div>
 <p><strong>ARIMA + calendar</strong> describes the week (and for daily load the year) with sine and cosine waves, adds holidays, and models what is left as an ARIMA process.</p>

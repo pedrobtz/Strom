@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strom leaderboard: who forecasts Swiss electricity best?</title>
+<meta name="description" content="Five models forecast Swiss electricity load every morning. This is how they rank.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M13 1 4 14h6l-1 9 11-14h-7z' fill='%23257de0'/></svg>">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink-2: #666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1); --series: #257de0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.1); --series: #338ced;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 40px 16px 56px; }
+h1 { font-size: 1.25rem; line-height: 1.3; margin: 0 0 24px; }
+h2 { font-size: 1.0625rem; line-height: 1.35; margin: 0; }
+p { margin: 0; }
+.muted { color: var(--ink-2); font-size: .875rem; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 16px; }
+.filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 12px; }
+.filter label { display: inline-flex; align-items: center; gap: 8px; }
+select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; }
+select:focus-visible, a:focus-visible, .scroll:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
+.scroll { overflow-x: auto; margin-top: 14px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 10px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+thead th { font-size: .8125rem; font-weight: 600; color: var(--ink-2); vertical-align: bottom; }
+th:nth-child(2) { text-align: left; }
+th:first-child, td:first-child { text-align: left; width: 1%; }
+tbody th { font-weight: 600; }
+tbody th span { display: block; font-weight: 400; }
+#verdict { margin-top: 14px; }
+dl { margin: 12px 0 0; }
+dt { font-weight: 600; font-size: .875rem; }
+dd { margin: 0 0 8px; }
+footer { margin-top: 32px; }
+footer p + p { margin-top: 8px; }
+a { color: inherit; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Who forecasts Swiss electricity best?</h1>
+  <p id="status" role="status">Loading the ranking…</p>
+  <div id="content" hidden>
+    <div class="filter">
+      <label>Forecast <select id="kind">
+        <option value="daily">Next 14 days, by day</option>
+        <option value="hourly">Next 3 days, by hour</option>
+      </select></label>
+      <label>Results <select id="source">
+        <option value="live">Live</option>
+        <option value="simulated">Simulated</option>
+      </select></label>
+    </div>
+    <section class="card">
+      <h2 id="title"></h2>
+      <p class="muted" id="sub"></p>
+      <div class="scroll" id="scroll" tabindex="0" role="region" aria-labelledby="title"><table>
+        <thead><tr><th scope="col">#</th><th scope="col">Model</th><th scope="col">Better than last week</th><th scope="col">Average error</th><th scope="col">Inside 80% range</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <p id="verdict"></p>
+    </section>
+    <section class="card">
+      <h2>How to read it</h2>
+      <dl class="muted">
+        <dt>Better than last week</dt><dd>The ranking. How much a model improves on repeating last week, judging its forecast and its 80% range together (pinball loss).</dd>
+        <dt>Average error</dt><dd>How far the middle forecast was off.</dd>
+        <dt>Inside 80% range</dt><dd>How often the actual value fell in the range. The ideal is 80%.</dd>
+      </dl>
+    </section>
+  </div>
+  <footer class="muted">
+    <p>All models forecast at the same moment from the same past consumption, and are compared only on periods they all forecast. Live forecasts are saved before the period starts and never changed. Simulated results repeat past mornings with the data that would have been available then. No model sees the weather.</p>
+    <p><a href="../">Current forecast</a> · <a href="../benchmark/">12-month benchmark</a> · <a href="https://github.com/pedrobtz/Strom">Code on GitHub</a>. Data: <a href="https://www.energy-charts.info/">energy-charts.info</a> (CC BY 4.0).</p>
+  </footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const MODELS = {
+  chronos: ["Chronos-2-small", "Pretrained foundation model, used on the main page"],
+  gam: ["GAM", "Smooth curves for hour, type of day and season"],
+  lightgbm: ["LightGBM", "Boosted trees"],
+  average: ["Average", "Mean of Chronos, GAM and LightGBM"],
+  naive: ["Same as last week", "The bar to beat"],
+};
+const day = text => new Date(text + "T00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n) + "%";
+
+function draw(board) {
+  const kind = $("kind").value, source = $("source").value, result = board[source][kind];
+  const entered = board.entered[kind];
+  $("title").textContent = source === "live" ? "Live ranking" : "Simulated ranking";
+  $("scroll").hidden = !result;
+  $("rows").replaceChildren();
+  if (!result) {
+    $("sub").textContent = "";
+    $("verdict").textContent = entered
+      ? `${entered} ${entered === 1 ? "morning has" : "mornings have"} been forecast. Scores appear once actual data arrives.`
+      : "The live competition has not started yet. See the simulated results meanwhile.";
+    return;
+  }
+  $("sub").textContent = `${result.mornings} ${result.mornings === 1 ? "morning" : "mornings"} scored, ${day(result.from)} to ${day(result.to)}`;
+  result.table.forEach((row, i) => {
+    const tr = document.createElement("tr");
+    const cell = (tag, text) => { const el = document.createElement(tag); el.textContent = text; tr.append(el); return el; };
+    cell("td", result.ranked ? i + 1 : "–");
+    const name = cell("th", MODELS[row.model][0]);
+    name.scope = "row";
+    const about = document.createElement("span");
+    about.className = "muted";
+    about.textContent = MODELS[row.model][1];
+    name.append(about);
+    cell("td", row.model === "naive" ? "–" : signed(row.gain));
+    cell("td", row.error.toFixed(1) + "%");
+    cell("td", row.inside + "%");
+    $("rows").append(tr);
+  });
+  const close = result.table.filter((row, i) => i && !row.behind).map(row => MODELS[row.model][0]);
+  const leader = MODELS[result.table[0].model][0];
+  const list = new Intl.ListFormat("en-GB").format(close);
+  $("verdict").textContent = !result.ranked
+    ? `Too early to rank: places are given after ${board.needed} scored mornings.`
+    : close.length ? `${leader} has the best score, but the gap to ${list} is small enough to be chance.`
+    : `${leader} is clearly ahead.`;
+}
+
+// "no-cache" asks the server for a newer file each time, so page and data always match.
+fetch("../data/leaderboard.json", { cache: "no-cache" })
+  .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
+  .then(board => {
+    const ready = board.live.daily?.ranked && board.live.hourly?.ranked;
+    $("source").value = ready ? "live" : "simulated";
+    for (const id of ["kind", "source"]) $(id).addEventListener("change", () => draw(board));
+    $("content").hidden = false;
+    draw(board);
+    $("status").hidden = true;
+  })
+  .catch(error => {
+    console.error(error);
+    $("content").hidden = true;
+    $("status").hidden = false;
+    $("status").textContent = "The ranking could not be loaded. Please reload the page or try again later.";
+  });
+</script>
+</body>
+</html>

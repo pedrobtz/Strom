@@ -112,13 +112,18 @@ def read_log():
     return pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
 
 
+def horizon(kind, past, now):
+    """Return the periods after the known data, and how many of them have started by `now`."""
+    clock = now if kind == "hourly" else now.tz_convert(ZONE).tz_localize(None)
+    step = past.index.freq
+    targets = pd.date_range(past.index[-1] + step, periods=KINDS[kind]["steps"] + 200, freq=step)
+    return targets, int((targets <= clock).sum())
+
+
 def forecast_rows(model, kind, past, now):
     """Forecast the periods of one series that start after `now`, as log rows."""
     spec = KINDS[kind]
-    clock = now if kind == "hourly" else now.tz_convert(ZONE).tz_localize(None)
-    step = past.index.freq
-    targets = pd.date_range(past.index[-1] + step, periods=spec["steps"] + 200, freq=step)
-    skip = int((targets <= clock).sum())
+    targets, skip = horizon(kind, past, now)
     steps = skip + spec["steps"]
     values = past.to_numpy()
     bands = predict(model, [values], steps)[0]
@@ -165,6 +170,16 @@ def make_forecasts(series, now):
     return stale
 
 
+def known_until(kind, now):
+    """The last period whose data would normally have arrived by `now`."""
+    today = now.tz_convert(ZONE).tz_localize(None).normalize()
+    return {
+        "hourly": now.floor("h") - pd.Timedelta(hours=5),
+        "daily": today - pd.Timedelta(days=1),
+        "weekly": today - pd.Timedelta(days=today.day_of_week + 7),
+    }[kind]
+
+
 def replay(series):
     """Repeat past mornings with only the data that had arrived by then."""
     model = load_model()
@@ -174,15 +189,10 @@ def replay(series):
         for day in pd.date_range(last - pd.Timedelta(days=spec["slider"]), last, freq="D"):
             now = day + pd.Timedelta(hours=4, minutes=43)  # the scheduled time
             today = now.tz_convert(ZONE).tz_localize(None).normalize()
-            monday = today - pd.Timedelta(days=today.day_of_week)
-            if kind == "weekly" and today != monday:
+            if kind == "weekly" and today.day_of_week != 0:
                 continue
-            end = {
-                "hourly": now.floor("h") - pd.Timedelta(hours=5),
-                "daily": today - pd.Timedelta(days=1),
-                "weekly": monday - pd.Timedelta(days=7),
-            }[kind]
-            rows += forecast_rows(model, kind, history(series[kind].loc[:end]), now)
+            past = history(series[kind].loc[: known_until(kind, now)])
+            rows += forecast_rows(model, kind, past, now)
     pd.DataFrame(rows, columns=COLUMNS).to_csv(DATA / "replayed.csv", index=False, lineterminator="\n")
     print(f"{len(rows)} replayed steps")
 

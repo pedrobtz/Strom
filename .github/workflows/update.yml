@@ -42,6 +42,22 @@ jobs:
       - name: Test the model on the past year
         if: github.event_name == 'pull_request'
         run: python scripts/forecast.py --backtest
+      # The leaderboard comes after the forecast, so a problem here cannot stop that.
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.6.2"
+          use-public-rspm: true
+      - name: Install LightGBM
+        # A dated snapshot, so that the competing model stays the same.
+        run: >
+          Rscript -e 'install.packages("lightgbm", repos = sprintf(
+          "https://packagemanager.posit.co/cran/__linux__/%s/2026-12-22", system("lsb_release -cs", intern = TRUE)))'
+          -e 'library(lightgbm); library(mgcv)'
+      - name: Enter the competition and rank the models
+        run: python scripts/competition.py
+      - name: Test the competing models
+        if: github.event_name == 'pull_request'
+        run: python scripts/competition.py --test
       - name: Fetch cantons when a new month is out
         if: ${{ !cancelled() }}
         run: python scripts/update_cantons.py
