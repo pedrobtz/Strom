@@ -275,9 +275,10 @@ function drawForecast(kind, data, origin) {
   const path = (ps, k) => ps.map(p => `${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`);
   svgEl("path", { d: "M" + path(ahead, "hi").join("L") + "L" + path(ahead, "lo").reverse().join("L") + "Z", fill: "var(--forecast-band)" }, f.svg);
   yAxis(f, ticks, y);
-  const mx = x(Math.max(base ? base.t : t0, Math.min(made, ahead.at(-1).t)));
+  /* All of the forecast line is to the right of this mark, also when data arrived late. */
+  const mx = x(ahead[0].t);
   svgEl("line", { x1: mx, x2: mx, y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, f.svg);
-  svgEl("text", { x: mx, y: f.top - 8, "text-anchor": "middle" }, f.svg, "Forecast made");
+  svgEl("text", { x: mx, y: f.top - 8, "text-anchor": "middle" }, f.svg, "Forecast starts");
   const line = (ps, k, color) => svgEl("path", { d: "M" + path(ps, k).join("L"), fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
   line(ahead, "mid", "var(--forecast)");
   runs.forEach(r => line(r, "actual", "var(--series)"));
