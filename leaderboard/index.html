@@ -46,6 +46,13 @@ dd { margin: 0 0 8px; }
 footer { margin-top: 32px; }
 footer p + p { margin-top: 8px; }
 a { color: inherit; }
+@media (max-width: 480px) {
+  .card { padding: 16px 12px; }
+  th, td { padding: 9px 4px; }
+  table { font-size: .875rem; }
+  thead th { font-size: .75rem; }
+  tbody th span { display: none; }
+}
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -94,7 +101,7 @@ const MODELS = {
   chronos: ["Chronos-2-small", "Pretrained foundation model, used on the main page"],
   gam: ["GAM", "Smooth curves for hour, type of day and season"],
   lightgbm: ["LightGBM", "Boosted trees"],
-  average: ["Average", "Mean of Chronos, GAM and LightGBM"],
+  average: ["Average of the three", "Mean of Chronos, GAM and LightGBM"],
   naive: ["Same as last week", "The bar to beat"],
 };
 const day = text => new Date(text + "T00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
