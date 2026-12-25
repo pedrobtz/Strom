@@ -44,6 +44,9 @@ select { font: inherit; color: inherit; background: var(--surface); border: 1px 
 button { font: inherit; font-size: .875rem; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
 button:disabled { opacity: .45; cursor: default; }
 .plot { position: relative; margin-top: 12px; height: 340px; }
+.plot.strip { height: 118px; margin-top: 4px; }
+#temperature-part { margin-top: 12px; }
+#temperature-part h3 { font-size: .875rem; font-weight: 600; margin: 0; }
 .plot svg { display: block; width: 100%; height: 100%; border-radius: 4px; }
 .plot svg:focus-visible, .slider input:focus-visible, button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible, .scroll:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
 .plot text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -108,6 +111,11 @@ a { color: inherit; }
         <span><i class="key forecast-area"></i>80% range</span>
       </div>
       <div class="plot" id="forecast"></div>
+      <div id="temperature-part" hidden>
+        <h3>Temperature, °C</h3>
+        <p class="muted" id="temperature-note"></p>
+        <div class="plot strip" id="temperature"></div>
+      </div>
       <div class="slider">
         <div class="slider-head">
           <label for="origin">Forecast made on <strong id="origin-date"></strong></label>
@@ -189,8 +197,8 @@ function niceStep(span, count = 6) {
   return p * [1, 2, 5, 10].find(m => m * p >= raw);
 }
 /* Axis from round number to round number; ticks as numbers. */
-function scale(min, max) {
-  const step = niceStep(max - min || 1), lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+function scale(min, max, count) {
+  const step = niceStep(max - min || 1, count), lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
   const digits = Math.max(0, -Math.floor(Math.log10(step)));
   const n = Math.round((hi - lo) / step);
   return { lo, hi, ticks: Array.from({ length: n + 1 }, (_, i) => fmt(lo + i * step, digits)), step };
@@ -251,10 +259,61 @@ function forecastPoints(kind, data, origin) {
     return k < 0 ? p : { ...p, scored: k >= (origin.started ?? 0), lo: origin.p10[k], mid: origin.p50[k], hi: origin.p90[k] };
   });
 }
-function drawForecast(kind, data, origin) {
+/* Measured temperature, and the temperature forecast of that moment, on the periods of the chart. */
+function addTemperature(kind, temperature, origin, pts) {
+  const { actual, forecasts } = temperature[kind], ahead = forecasts[origin.made];
+  const at = (s, t) => s?.values[Math.round((t - stamp(s.start)) / STEP[kind])] ?? undefined;
+  pts.forEach(p => { p.warm = at(actual, p.t); p.expected = at(ahead, p.t); });
+}
+function stepLine(f, x, y, wide, color, weight) {
+  return (ps, k) => svgEl("path", { d: "M" + ps.flatMap(p => (p.joint ? [p.t] : [p.t, p.t + wide]).map(t => `${x(t).toFixed(1)},${y(p[k]).toFixed(1)}`)).join("L"), fill: "none", stroke: color, "stroke-width": weight, "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
+}
+/* Break a line where a period is missing. */
+function unbroken(pts, k, step) {
+  return pts.filter(p => p[k] !== undefined).reduce((r, p) => {
+    if (r.length && p.t - r.at(-1).at(-1).t < step * 1.5) r.at(-1).push(p); else r.push([p]);
+    return r;
+  }, []);
+}
+function drawTemperature(kind, pts, mark, title) {
+  const step = STEP[kind], f = frame($("temperature"), `Line chart of temperature in Switzerland, ${kind}, for the same time as the chart above.`, 50);
+  f.top = 8; f.bottom = f.h - 8;
+  /* Fitted to the days shown, in steps of 5 degrees: one scale for all seasons would flatten the line. */
+  const all = pts.flatMap(p => [p.warm, p.expected]).filter(v => v !== undefined);
+  if (!all.length) return;
+  const { lo, hi, ticks } = scale(5 * Math.floor(Math.min(...all) / 5), 5 * Math.ceil(Math.max(...all) / 5), 4);
+  const t0 = pts[0].t, t1 = pts.at(-1).t + step;
+  const x = t => f.left + (t - t0) / (t1 - t0) * (f.right - f.left);
+  const y = v => f.bottom - (v - lo) / (hi - lo) * (f.bottom - f.top);
+  yAxis(f, ticks, y);
+  svgEl("line", { x1: x(mark), x2: x(mark), y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, f.svg);
+  const weight = f.w < 480 ? 1.5 : 2;
+  const ahead = pts.filter(p => p.expected !== undefined);
+  if (ahead.length) {
+    const before = pts.find(p => p.t === ahead[0].t - step)?.warm;
+    if (before !== undefined) ahead.unshift({ t: ahead[0].t, joint: true, expected: before });
+    stepLine(f, x, y, step, "var(--forecast)", weight)(ahead, "expected");
+  }
+  unbroken(pts, "warm", step).forEach(r => stepLine(f, x, y, step, "var(--series)", weight)(r, "warm"));
+  const middle = p => x(p.t + step / 2);
+  const hair = svgEl("line", { y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", visibility: "hidden" }, f.svg);
+  interact(f, pts.length,
+    px => pts.reduce((b, p, i) => (Math.abs(middle(p) - px) < Math.abs(middle(pts[b]) - px) ? i : b), 0),
+    i => {
+      const p = pts[i], rows = [];
+      if (p.warm !== undefined) rows.push([`${fmt(p.warm, 1)} °C`, "measured", ""]);
+      if (p.expected !== undefined) rows.push([`${fmt(p.expected, 1)} °C`, "forecast", "forecast"]);
+      if (!rows.length) rows.push(["–", "no temperature", null]);
+      hair.setAttribute("x1", middle(p)); hair.setAttribute("x2", middle(p)); hair.setAttribute("visibility", "visible");
+      showTip(f, middle(p), title(p), rows);
+    },
+    () => hair.setAttribute("visibility", "hidden"));
+}
+function drawForecast(kind, data, origin, temperature) {
   const hourly = kind === "hourly", digits = hourly ? 0 : 1, unit = hourly ? "MW" : "GWh";
   const step = STEP[kind], made = stamp(origin.made);
   const pts = forecastPoints(kind, data, origin);
+  if (temperature) addTemperature(kind, temperature, origin, pts);
   const f = frame($("forecast"), `Line chart of electricity load, ${kind}: the forecast made on ${madeText(origin)} and what happened.`, 50);
   /* One axis for nearly every forecast, so that it stays put while the slider moves.
      Only a view with exceptional values widens it. */
@@ -275,11 +334,6 @@ function drawForecast(kind, data, origin) {
   const ahead = pts.filter(p => p.mid !== undefined);
   if (base) ahead.unshift({ t: base.t + wide, joint: true, lo: base.actual, mid: base.actual, hi: base.actual });
   const weight = f.w < 480 ? 1.5 : 2;
-  /* Break the line where a period is missing. */
-  const runs = pts.filter(p => p.actual !== undefined).reduce((r, p) => {
-    if (r.length && p.t - r.at(-1).at(-1).t < step * 1.5) r.at(-1).push(p); else r.push([p]);
-    return r;
-  }, []);
   const path = (ps, k) => ps.flatMap(p => (p.joint ? [p.t] : [p.t, p.t + wide]).map(t => `${x(t).toFixed(1)},${y(p[k]).toFixed(1)}`));
   svgEl("path", { d: "M" + path(ahead, "hi").join("L") + "L" + path(ahead, "lo").reverse().join("L") + "Z", fill: "var(--forecast-band)" }, f.svg);
   yAxis(f, ticks, y);
@@ -287,9 +341,8 @@ function drawForecast(kind, data, origin) {
   const mx = x(ahead[0].t);
   svgEl("line", { x1: mx, x2: mx, y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, f.svg);
   svgEl("text", { x: mx, y: f.top - 8, "text-anchor": "middle" }, f.svg, "Forecast starts");
-  const line = (ps, k, color) => svgEl("path", { d: "M" + path(ps, k).join("L"), fill: "none", stroke: color, "stroke-width": weight, "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
-  line(ahead, "mid", "var(--forecast)");
-  runs.forEach(r => line(r, "actual", "var(--series)"));
+  stepLine(f, x, y, wide, "var(--forecast)", weight)(ahead, "mid");
+  unbroken(pts, "actual", step).forEach(r => stepLine(f, x, y, wide, "var(--series)", weight)(r, "actual"));
   const marks = pts.filter(p => !hourly || show(p.t, { hour: "2-digit", hourCycle: "h23" }) === "00");
   const every = Math.ceil(marks.length / Math.max(2, Math.floor((f.right - f.left) / 74)));
   marks.forEach((p, i) => {
@@ -310,9 +363,10 @@ function drawForecast(kind, data, origin) {
       showTip(f, middle(p), title(p), rows);
     },
     () => hair.setAttribute("visibility", "hidden"));
-  const cell = v => (v === undefined ? "–" : fmt(v, digits));
-  table($("forecast-table"), [kind === "weekly" ? "Week" : "Time", `Actual (${unit})`, "Forecast", "80% range"],
-    [...pts].reverse().map(p => [title(p), cell(p.actual), cell(p.mid), p.mid === undefined ? "–" : `${cell(p.lo)}–${cell(p.hi)}`]));
+  if (temperature) drawTemperature(kind, pts, ahead[0].t, title);
+  const cell = (v, d = digits) => (v === undefined ? "–" : fmt(v, d));
+  table($("forecast-table"), [kind === "weekly" ? "Week" : "Time", `Actual (${unit})`, "Forecast", "80% range", ...(temperature ? ["Measured °C", "Forecast °C"] : [])],
+    [...pts].reverse().map(p => [title(p), cell(p.actual), cell(p.mid), p.mid === undefined ? "–" : `${cell(p.lo)}–${cell(p.hi)}`, ...(temperature ? [cell(p.warm, 1), cell(p.expected, 1)] : [])]));
 }
 
 
@@ -329,8 +383,15 @@ const MODELS = {
 };
 const dayText = key => new Date(stamp(key)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 
-/* board and entries may be null: the page then shows the live model only. */
-function startForecast(live, test, board, entries) {
+const temperatureNote = (kind, model, known, late) => "Average of eight cities. "
+  + (kind === "weekly" ? "Measured values only; this model does not use temperature."
+    : !model.endsWith("_temperature") ? "For information: this model does not use temperature."
+    : known ? "The model used this temperature forecast, up to 7 days ahead."
+    : "The temperature forecast of that moment is not available.")
+  + (late ? " Measured temperature was known up to the moment the forecast was made, later than consumption." : "");
+
+/* board and entries may be null: the page then shows the live model only. No temperature, no strip. */
+function startForecast(live, test, board, entries, temperature) {
   /* Data can be newer than a cached page: leave out models that this page does not know. */
   for (const source of board ? [board.live, board.simulated] : [])
     for (const result of Object.values(source)) if (result) result.table = result.table.filter(row => row.model in MODELS);
@@ -371,7 +432,12 @@ function startForecast(live, test, board, entries) {
         + (done.length < due ? ` ${due - done.length} still to come.` : "")
       : "Nothing to compare with yet.";
     $("origin-latest").disabled = i === last;
-    drawForecast(kind, data, origin);
+    $("temperature-part").hidden = !temperature;
+    if (temperature) {
+      const known = temperature[kind].forecasts[origin.made];
+      $("temperature-note").textContent = temperatureNote(kind, model, known, known && stamp(known.start) > stamp(origin.start));
+    }
+    drawForecast(kind, data, origin, temperature);
   }
   function drawBoard() {
     const kind = $("horizon").value, source = $("source").value, result = board[source][kind], host = $("board");
@@ -452,7 +518,7 @@ async function loadJson(url) {
   return res.json();
 }
 const optional = url => loadJson(url).catch(e => { console.error(e); return null; });
-Promise.all([loadJson("data/forecast.json"), loadJson("data/backtest.json"), optional("data/leaderboard.json"), optional("data/entries.json")]).then(files => startForecast(...files)).catch(e => {
+Promise.all([loadJson("data/forecast.json"), loadJson("data/backtest.json"), optional("data/leaderboard.json"), optional("data/entries.json"), optional("data/temperature.json")]).then(files => startForecast(...files)).catch(e => {
   console.error(e);
   $("content").hidden = true;
   $("status").hidden = false;

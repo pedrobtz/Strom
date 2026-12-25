@@ -5,7 +5,7 @@ from the same data as the live model, and join it in an append-only log,
 data/competition-YYYY.csv. If they miss their turn they miss that day: a forecast
 made later would have seen more data. When forecast.py updates its forecast with newer
 data, they do so too, in data/update.csv: shown, never scored. data/leaderboard.json and
-data/entries.json are derived for the page.
+data/entries.json are derived for the page, and so is data/temperature.json.
 
 Usage:
   competition.py           enter today's forecasts and update the ranking
@@ -71,12 +71,20 @@ def temperature_for(kind, made, index, steps, past, forecasts):
     return daily.reindex(pd.date_range(index[0], periods=len(index) + steps, freq="D"))
 
 
-def run_r(series, turns, processes, models=R_MODELS):
+def temperature_rows(kind, made, ahead, started):
+    """The part of the temperatures that was a forecast at `made`."""
+    # The hour of `made` was measured; its day was only partly over.
+    ahead = ahead.iloc[started if kind == "hourly" else max(started - 1, 0) :].dropna()
+    return [[made.strftime("%Y-%m-%dT%H:%MZ"), kind, label(kind, t), round(v, 1)] for t, v in ahead.items()]
+
+
+def run_r(series, turns, processes, models=R_MODELS, keep=True):
     """Run the R entrants for each (kind, made, n known values).
 
     Return their entries, and their forecasts of periods that had already started.
+    The temperature forecasts they used are saved if `keep`.
     """
-    models = list(models)
+    models, used = list(models), []
     past = None
     if "lightgbm_temperature" in models:
         try:
@@ -97,6 +105,7 @@ def run_r(series, turns, processes, models=R_MODELS):
                 try:
                     known = temperature_for(kind, made, series[kind].index[:n], steps, past, forecasts)
                     known.round(3).to_csv(folder / f"temperature-{i}.csv", index=False, header=["celsius"], na_rep="NA")
+                    used += temperature_rows(kind, made, known.iloc[n:], skip)
                 except ValueError as error:
                     print(f"::warning::{error}; the temperature model sits out")
                     entered.remove("lightgbm_temperature")
@@ -116,6 +125,8 @@ def run_r(series, turns, processes, models=R_MODELS):
         if not parts:
             raise SystemExit("No R model produced a forecast")
         out = pd.concat([pd.read_csv(p) for p in parts], ignore_index=True)
+    if keep and used:
+        temperature.save_forecasts(used)
     out[["target", "started"]] = [targets[j][h - 1] for j, h in zip(out["job"], out["h"])]
     out["kind"] = [turns[j][0] for j in out["job"]]
     out["made"] = [turns[j][1].strftime("%Y-%m-%dT%H:%MZ") for j in out["job"]]
@@ -325,6 +336,34 @@ def write_page_data(series):
     (DATA / "leaderboard.json").write_text(json.dumps(board, separators=(",", ":")) + "\n")
 
 
+def write_temperature():
+    """Measured temperature for the periods on the charts, and what the models expected."""
+    hourly = temperature.read_past()
+    if hourly.empty:
+        return
+    local = hourly.tz_convert(ZONE)
+    day = local.index.tz_localize(None).normalize()
+    daily = local.groupby(day).mean()[local.groupby(day).size() >= 23].asfreq("D")
+    monday = daily.index - pd.to_timedelta(daily.index.day_of_week, unit="D")
+    weekly = daily.groupby(monday).mean()[daily.groupby(monday).count() == 7].asfreq("7D")
+    shown = json.loads((DATA / "forecast.json").read_text())
+    saved = temperature.read_saved()
+    page = {}
+    for kind, series in {"hourly": hourly.asfreq("h"), "daily": daily, "weekly": weekly}.items():
+        series = series.loc[pd.Timestamp(shown[kind]["actual"]["start"]) :]
+        page[kind] = {
+            "actual": {
+                "start": label(kind, series.index[0]),
+                "values": [None if np.isnan(v) else round(v, 1) for v in series],
+            },
+            "forecasts": {
+                made: {"start": rows["target"].iloc[0], "values": rows["celsius"].tolist()}
+                for made, rows in saved[saved["kind"] == kind].groupby("made")
+            },
+        }
+    (DATA / "temperature.json").write_text(json.dumps(page, separators=(",", ":")) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--test", action="store_true")
@@ -336,12 +375,13 @@ def main():
     now = pd.Timestamp.now(tz="UTC")
     if args.test:
         turns = [(kind, now, len(filled[kind])) for kind in KINDS]
-        ran = run_r(filled, turns, len(turns))[0].groupby(["kind", "model"]).size()
+        ran = run_r(filled, turns, len(turns), keep=False)[0].groupby(["kind", "model"]).size()
         print(ran.to_string())
         missing = {(k, m) for k in KINDS for m in R_MODELS} - set(ran.index)
         if missing:
             raise SystemExit(f"Did not run: {sorted(missing)}")
         write_page_data(observed)
+        write_temperature()
         return
     if args.replay:
         replay(filled, args.processes)
@@ -349,6 +389,7 @@ def main():
         enter(filled, now)
         enter_update(filled, now)
     write_page_data(observed)
+    write_temperature()
 
 
 if __name__ == "__main__":
