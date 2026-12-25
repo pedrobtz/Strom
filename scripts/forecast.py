@@ -6,6 +6,9 @@ an 80% range from a small pretrained model, plus a simple baseline to beat.
 
 data/forecasts-YYYY.csv is an append-only log: a day's forecast is written once,
 only for periods that have not started, and never changed afterwards.
+The forecast itself starts right after the last known value. Its first periods have
+often started already: they go to data/started.csv, are shown on the chart, and are
+never scored.
 data/forecast.json is derived from the log and the load files for the web page.
 
 Usage:
@@ -37,6 +40,8 @@ KINDS = {
     "weekly": {"steps": 8, "season": 52, "show": 26, "slider": 364},
 }
 COLUMNS = ["made", "kind", "target", "p10", "p50", "p90", "baseline"]
+STARTED = DATA / "started.csv"
+STARTED_COLUMNS = ["made", "kind", "model", "target", "p10", "p50", "p90"]
 
 
 def load_series():
@@ -112,6 +117,21 @@ def read_log():
     return pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
 
 
+def read_started():
+    return pd.read_csv(STARTED) if STARTED.exists() else pd.DataFrame(columns=STARTED_COLUMNS)
+
+
+def save_started(rows):
+    """Add forecasts of periods that had started when they were made. Nothing saved is changed."""
+    key = ["made", "kind", "model", "target"]
+    known = set(read_started()[key].itertuples(index=False, name=None))
+    new = rows[[k not in known for k in rows[key].itertuples(index=False, name=None)]]
+    if len(new):
+        new[STARTED_COLUMNS].to_csv(
+            STARTED, mode="a", header=not STARTED.exists(), index=False, lineterminator="\n"
+        )
+
+
 def horizon(kind, past, now):
     """Return the periods after the known data, and how many of them have started by `now`."""
     clock = now if kind == "hourly" else now.tz_convert(ZONE).tz_localize(None)
@@ -121,7 +141,7 @@ def horizon(kind, past, now):
 
 
 def forecast_rows(model, kind, past, now):
-    """Forecast the periods of one series that start after `now`, as log rows."""
+    """Forecast one series from its last value on: log rows, and rows of periods already started."""
     spec = KINDS[kind]
     targets, skip = horizon(kind, past, now)
     steps = skip + spec["steps"]
@@ -129,16 +149,16 @@ def forecast_rows(model, kind, past, now):
     bands = predict(model, [values], steps)[0]
     base = baseline(values, steps, spec["season"])
     rows = []
-    for h in range(skip, steps):
+    for h in range(steps):
         numbers = [f"{v:.0f}" if kind == "hourly" else f"{v:.1f}" for v in (*bands[h], base[h])]
         rows.append([now.strftime("%Y-%m-%dT%H:%MZ"), kind, label(kind, targets[h]), *numbers])
-    return rows
+    return rows[skip:], rows[:skip]
 
 
 def make_forecasts(series, now):
     log = read_log()
     local_now = now.tz_convert(ZONE).tz_localize(None)
-    model, rows, stale = None, [], []
+    model, rows, started, stale = None, [], [], []
     for kind in KINDS:
         past = history(series[kind])
         clock = now if kind == "hourly" else local_now
@@ -159,14 +179,16 @@ def make_forecasts(series, now):
             print(f"{kind}: already forecast, left unchanged")
             continue
         model = model or load_model()
-        new = forecast_rows(model, kind, past, now)
+        new, begun = forecast_rows(model, kind, past, now)
         rows += new
+        started += begun
         print(f"{kind}: {len(new)} steps from {new[0][2]}")
     if rows:
         path = DATA / f"forecasts-{now.year}.csv"
         pd.DataFrame(rows, columns=COLUMNS).to_csv(
             path, mode="a", header=not path.exists(), index=False, lineterminator="\n"
         )
+        save_started(pd.DataFrame(started, columns=COLUMNS).assign(model="chronos"))
     return stale
 
 
@@ -184,7 +206,7 @@ def replay(series):
     """Repeat past mornings with only the data that had arrived by then."""
     model = load_model()
     last = series["hourly"].last_valid_index().normalize()
-    rows = []
+    rows, started = [], []
     for kind, spec in KINDS.items():
         for day in pd.date_range(last - pd.Timedelta(days=spec["slider"]), last, freq="D"):
             now = day + pd.Timedelta(hours=4, minutes=43)  # the scheduled time
@@ -192,12 +214,15 @@ def replay(series):
             if kind == "weekly" and today.day_of_week != 0:
                 continue
             past = history(series[kind].loc[: known_until(kind, now)])
-            rows += forecast_rows(model, kind, past, now)
+            new, begun = forecast_rows(model, kind, past, now)
+            rows += new
+            started += begun
     pd.DataFrame(rows, columns=COLUMNS).to_csv(DATA / "replayed.csv", index=False, lineterminator="\n")
+    save_started(pd.DataFrame(started, columns=COLUMNS).assign(model="chronos"))
     print(f"{len(rows)} replayed steps")
 
 
-def recent_origins(kind, saved, replayed):
+def recent_origins(kind, saved, replayed, model="chronos"):
     """The forecasts the slider can go back to, oldest first."""
     spec, digits = KINDS[kind], 0 if kind == "hourly" else 1
     # A forecast that was really saved replaces the replay of the same day.
@@ -207,12 +232,20 @@ def recent_origins(kind, saved, replayed):
         return []
     newest = pd.Timestamp(both["made"].max())
     oldest = (newest - pd.Timedelta(days=spec["slider"])).strftime("%Y-%m-%d")
+    started = read_started()
+    started = started[(started["kind"] == kind) & (started["model"] == model)]
+    started = dict(list(started.groupby("made")))
     origins = []
     for made, rows in both[both["made"] >= oldest].groupby("made"):
         rows = rows.sort_values("target")
+        saved_now = bool(rows["saved"].iloc[0])
+        begun = started.get(made)
+        if begun is not None:
+            rows = pd.concat([begun.sort_values("target"), rows])
         origins.append({
             "made": made,
-            "saved": bool(rows["saved"].iloc[0]),
+            "saved": saved_now,
+            "started": 0 if begun is None else len(begun),  # leading periods that are not scored
             "start": rows["target"].iloc[0],
             **{q: [round(v, digits) for v in rows[q].astype(float)] for q in ("p10", "p50", "p90")},
         })
