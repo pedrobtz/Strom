@@ -16,7 +16,12 @@ cannot be fetched, the forecast uses the data already saved, up to five days old
 | Source | Used for |
 |---|---|
 | [energy-charts.info](https://www.energy-charts.info/), hourly, CC BY 4.0 | `data/load-YYYY.csv`, average MW per hour (UTC), input for the forecast |
+| [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/), hourly | Backup: fills missing hours in `data/load-YYYY.csv` while energy-charts.info is down |
 | [Swissgrid energy statistic](https://www.swissgrid.ch/en/home/operation/grid-data/generation.html), 15 minutes | `data/cantons.csv`, consumption by canton per day in GWh. Collected, not shown on the page |
+
+The backup needs a free ENTSO-E API token in the repository secret `ENTSOE_TOKEN`.
+It is used only if it matches the hours already saved (median difference up to 3%), and
+energy-charts.info replaces its values if it is back within 14 days.
 
 The hourly load is available the same day, but on average it runs 4-11% above the
 official national consumption (*Landesverbrauch*), depending on the year.

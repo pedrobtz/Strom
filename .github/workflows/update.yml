@@ -35,7 +35,14 @@ jobs:
           restore-keys: model-
       - run: pip install -r requirements.txt
       - name: Fetch recent hourly load
+        env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
         run: python scripts/update_data.py
+      - name: Test the backup source
+        if: github.event_name == 'pull_request'
+        env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+        run: python scripts/update_data.py --check-backup
       - name: Forecast and score
         run: python scripts/forecast.py
       # Today's forecast usually exists already, so make sure the model itself runs.
