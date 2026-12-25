@@ -9,17 +9,9 @@
 <style>
 :root {
   color-scheme: light;
-  --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink-2: #666;
+  --page: #fff; --surface: #fff; --ink: #191919; --ink-2: #666;
   --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
   --series: #257de0; --forecast: #f47230; --forecast-band: #fde3d6;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
-    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.1);
-    --series: #338ced; --forecast: #e76624; --forecast-band: #4a2c1d;
-  }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
