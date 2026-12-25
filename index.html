@@ -144,6 +144,7 @@ a { color: inherit; }
         <dt>Big changes</dt><dd>The same measure, only where a big change was expected: Chronos, GAM and LightGBM together forecast at least <span id="big-cutoff"></span> more or less than last week. Compare models with each other here, not with the first score: repeating last week usually does badly on such days. It does not affect the ranking and stays empty until <span id="big-needed"></span> such days have been scored.</dd>
         <dt>Average error</dt><dd>How far the middle forecast was off.</dd>
         <dt>Inside 80% range</dt><dd>How often the actual value fell in the range. The ideal is 80%.</dd>
+        <dt>Temperature</dt><dd>The orange line is the temperature forecast available when the load forecast was made, up to 7 days ahead. When consumption data is late, it begins with the temperatures measured until then, which the models also knew.</dd>
         <dt>Live and simulated</dt><dd>Live results count only forecasts saved before the period started. Simulated results repeat past days with the data that would have been available then. Live results decide the top model once enough have been scored.</dd>
       </dl></details>
     </section>
@@ -259,11 +260,18 @@ function forecastPoints(kind, data, origin) {
     return k < 0 ? p : { ...p, scored: k >= (origin.started ?? 0), lo: origin.p10[k], mid: origin.p50[k], hi: origin.p90[k] };
   });
 }
-/* Measured temperature, and the temperature forecast of that moment, on the periods of the chart. */
-function addTemperature(kind, temperature, origin, pts) {
+/* Temperature on the periods of the chart: measured, and forecast at that moment.
+   The lines break where those of the chart do. "seen" stops where consumption stops; "used" starts
+   with the forecast, and is measured temperature until the moment the forecast was made. */
+function addTemperature(kind, temperature, origin, pts, known) {
   const { actual, forecasts } = temperature[kind], ahead = forecasts[origin.made];
   const at = (s, t) => s?.values[Math.round((t - stamp(s.start)) / STEP[kind])] ?? undefined;
-  pts.forEach(p => { p.warm = at(actual, p.t); p.expected = at(ahead, p.t); });
+  pts.forEach(p => { 
+    p.warm = at(actual, p.t);
+    p.expected = at(ahead, p.t);
+    if (p.t <= known) p.seen = p.warm;
+    if (ahead && p.mid !== undefined) p.used = p.t < stamp(ahead.start) ? p.warm : p.expected;
+  });
 }
 function stepLine(f, x, y, wide, color, weight) {
   return (ps, k) => svgEl("path", { d: "M" + ps.flatMap(p => (p.joint ? [p.t] : [p.t, p.t + wide]).map(t => `${x(t).toFixed(1)},${y(p[k]).toFixed(1)}`)).join("L"), fill: "none", stroke: color, "stroke-width": weight, "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
@@ -279,7 +287,7 @@ function drawTemperature(kind, pts, mark, title) {
   const step = STEP[kind], f = frame($("temperature"), `Line chart of temperature in Switzerland, ${kind}, for the same time as the chart above.`, 50);
   f.top = 8; f.bottom = f.h - 8;
   /* Fitted to the days shown, in steps of 5 degrees: one scale for all seasons would flatten the line. */
-  const all = pts.flatMap(p => [p.warm, p.expected]).filter(v => v !== undefined);
+  const all = pts.flatMap(p => [p.seen, p.used]).filter(v => v !== undefined);
   if (!all.length) return;
   const { lo, hi, ticks } = scale(5 * Math.floor(Math.min(...all) / 5), 5 * Math.ceil(Math.max(...all) / 5), 4);
   const t0 = pts[0].t, t1 = pts.at(-1).t + step;
@@ -288,21 +296,20 @@ function drawTemperature(kind, pts, mark, title) {
   yAxis(f, ticks, y);
   svgEl("line", { x1: x(mark), x2: x(mark), y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, f.svg);
   const weight = f.w < 480 ? 1.5 : 2;
-  const ahead = pts.filter(p => p.expected !== undefined);
-  if (ahead.length) {
+  unbroken(pts, "used", step).forEach((ahead, i) => {
     const before = pts.find(p => p.t === ahead[0].t - step)?.warm;
-    if (before !== undefined) ahead.unshift({ t: ahead[0].t, joint: true, expected: before });
-    stepLine(f, x, y, step, "var(--forecast)", weight)(ahead, "expected");
-  }
-  unbroken(pts, "warm", step).forEach(r => stepLine(f, x, y, step, "var(--series)", weight)(r, "warm"));
+    if (!i && before !== undefined) ahead.unshift({ t: ahead[0].t, joint: true, used: before });
+    stepLine(f, x, y, step, "var(--forecast)", weight)(ahead, "used");
+  });
+  unbroken(pts, "seen", step).forEach(r => stepLine(f, x, y, step, "var(--series)", weight)(r, "seen"));
   const middle = p => x(p.t + step / 2);
   const hair = svgEl("line", { y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", visibility: "hidden" }, f.svg);
   interact(f, pts.length,
     px => pts.reduce((b, p, i) => (Math.abs(middle(p) - px) < Math.abs(middle(pts[b]) - px) ? i : b), 0),
     i => {
       const p = pts[i], rows = [];
-      if (p.warm !== undefined) rows.push([`${fmt(p.warm, 1)} °C`, "measured", ""]);
-      if (p.expected !== undefined) rows.push([`${fmt(p.expected, 1)} °C`, "forecast", "forecast"]);
+      if (p.seen !== undefined) rows.push([`${fmt(p.seen, 1)} °C`, "measured", ""]);
+      if (p.used !== undefined) rows.push([`${fmt(p.used, 1)} °C`, p.expected === undefined ? "measured before the forecast was made" : "forecast", "forecast"]);
       if (!rows.length) rows.push(["–", "no temperature", null]);
       hair.setAttribute("x1", middle(p)); hair.setAttribute("x2", middle(p)); hair.setAttribute("visibility", "visible");
       showTip(f, middle(p), title(p), rows);
@@ -313,7 +320,7 @@ function drawForecast(kind, data, origin, temperature) {
   const hourly = kind === "hourly", digits = hourly ? 0 : 1, unit = hourly ? "MW" : "GWh";
   const step = STEP[kind], made = stamp(origin.made);
   const pts = forecastPoints(kind, data, origin);
-  if (temperature) addTemperature(kind, temperature, origin, pts);
+  if (temperature) addTemperature(kind, temperature, origin, pts, stamp(data.actual.start) + (data.actual.values.length - 1) * step);
   const f = frame($("forecast"), `Line chart of electricity load, ${kind}: the forecast made on ${madeText(origin)} and what happened.`, 50);
   /* One axis for nearly every forecast, so that it stays put while the slider moves.
      Only a view with exceptional values widens it. */
@@ -383,12 +390,10 @@ const MODELS = {
 };
 const dayText = key => new Date(stamp(key)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 
-const temperatureNote = (kind, model, known, late) => "Average of eight cities. "
-  + (kind === "weekly" ? "Measured values only; this model does not use temperature."
-    : !model.endsWith("_temperature") ? "For information: this model does not use temperature."
-    : known ? "The model used this temperature forecast, up to 7 days ahead."
-    : "The temperature forecast of that moment is not available.")
-  + (late ? " Measured temperature was known up to the moment the forecast was made, later than consumption." : "");
+const temperatureNote = (model, known) => "Average of eight cities. "
+  + (!model.endsWith("_temperature") ? "Not used by this model."
+    : known ? "Orange is what this model used."
+    : "The temperature forecast of that moment is not available.");
 
 /* board and entries may be null: the page then shows the live model only. No temperature, no strip. */
 function startForecast(live, test, board, entries, temperature) {
@@ -433,10 +438,7 @@ function startForecast(live, test, board, entries, temperature) {
       : "Nothing to compare with yet.";
     $("origin-latest").disabled = i === last;
     $("temperature-part").hidden = !temperature;
-    if (temperature) {
-      const known = temperature[kind].forecasts[origin.made];
-      $("temperature-note").textContent = temperatureNote(kind, model, known, known && stamp(known.start) > stamp(origin.start));
-    }
+    if (temperature) $("temperature-note").textContent = temperatureNote(model, origin.made in temperature[kind].forecasts);
     drawForecast(kind, data, origin, temperature);
   }
   function drawBoard() {
