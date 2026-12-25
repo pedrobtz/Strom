@@ -262,7 +262,9 @@ function drawForecast(kind, data, origin) {
   const { lo, hi, ticks } = scale(
     Math.min(usual[Math.floor(usual.length * .01)], ...seen),
     Math.max(usual[Math.floor(usual.length * .99)], ...seen));
-  const t0 = pts[0].t, t1 = pts.at(-1).t;
+  /* An hourly value is the mean of its hour, so it is drawn as a flat step over that hour. */
+  const wide = hourly ? step : 0;
+  const t0 = pts[0].t, t1 = pts.at(-1).t + wide;
   const x = t => f.left + (t - t0) / (t1 - t0) * (f.right - f.left);
   const y = v => f.bottom - (v - lo) / (hi - lo) * (f.bottom - f.top);
   const zone = hourly ? "Europe/Zurich" : "UTC";
@@ -270,13 +272,13 @@ function drawForecast(kind, data, origin) {
   /* The forecast grows out of the last value that was complete when it was made. */
   const base = pts.findLast(p => p.mid === undefined && p.actual !== undefined && p.t + step <= made);
   const ahead = pts.filter(p => p.mid !== undefined);
-  if (base) ahead.unshift({ t: base.t, lo: base.actual, mid: base.actual, hi: base.actual });
+  if (base) ahead.unshift({ t: base.t + wide, joint: true, lo: base.actual, mid: base.actual, hi: base.actual });
   /* Break the line where a period is missing. */
   const runs = pts.filter(p => p.actual !== undefined).reduce((r, p) => {
     if (r.length && p.t - r.at(-1).at(-1).t < step * 1.5) r.at(-1).push(p); else r.push([p]);
     return r;
   }, []);
-  const path = (ps, k) => ps.map(p => `${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`);
+  const path = (ps, k) => ps.flatMap(p => (wide && !p.joint ? [p.t, p.t + wide] : [p.t]).map(t => `${x(t).toFixed(1)},${y(p[k]).toFixed(1)}`));
   svgEl("path", { d: "M" + path(ahead, "hi").join("L") + "L" + path(ahead, "lo").reverse().join("L") + "Z", fill: "var(--forecast-band)" }, f.svg);
   yAxis(f, ticks, y);
   /* All of the forecast line is to the right of this mark, also when data arrived late. */
@@ -294,15 +296,16 @@ function drawForecast(kind, data, origin) {
   const title = p => hourly
     ? show(p.t, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     : (kind === "weekly" ? "Week from " : "") + show(p.t, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  const middle = p => x(p.t + wide / 2);
   const hair = svgEl("line", { y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", visibility: "hidden" }, f.svg);
   interact(f, pts.length,
-    px => pts.reduce((b, p, i) => (Math.abs(x(p.t) - px) < Math.abs(x(pts[b].t) - px) ? i : b), 0),
+    px => pts.reduce((b, p, i) => (Math.abs(middle(p) - px) < Math.abs(middle(pts[b]) - px) ? i : b), 0),
     i => {
       const p = pts[i], rows = [];
       if (p.actual !== undefined) rows.push([`${fmt(p.actual, digits)} ${unit}`, "actual", ""]);
       if (p.mid !== undefined) rows.push([`${fmt(p.mid, digits)} ${unit}`, "forecast", "forecast"], [`${fmt(p.lo, digits)}–${fmt(p.hi, digits)}`, "80% range", "forecast-area"]);
-      hair.setAttribute("x1", x(p.t)); hair.setAttribute("x2", x(p.t)); hair.setAttribute("visibility", "visible");
-      showTip(f, x(p.t), title(p), rows);
+      hair.setAttribute("x1", middle(p)); hair.setAttribute("x2", middle(p)); hair.setAttribute("visibility", "visible");
+      showTip(f, middle(p), title(p), rows);
     },
     () => hair.setAttribute("visibility", "hidden"));
   const cell = v => (v === undefined ? "–" : fmt(v, digits));
