@@ -90,6 +90,10 @@ one, and the page says how many of each there are. Weekly forecasts come from Ch
 model with ETS, ARIMA, a GAM and LightGBM, all in R, on the past 12 months. The code and
 every forecast are in `benchmark/`. It is run by hand, not by the nightly action.
 
+[What we have tried](benchmark/experiments.md) lists every method, input and data source
+tested so far, including what did not help. Read it before testing an idea, and add the
+result afterwards.
+
 ## Run locally
 
 ```bash
