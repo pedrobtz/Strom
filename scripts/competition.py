@@ -27,6 +27,7 @@ import pandas as pd
 
 import forecast
 import temperature
+import transformer
 from forecast import DATA, ZONE, history, horizon, label
 
 ROOT = DATA.parent
@@ -34,18 +35,21 @@ KINDS = ["hourly", "daily"]
 # Raise a version when a model changes, and those of its averages: it then starts a new
 # record. Run --replay after that, to simulate its past days again.
 # LightGBM: 2 knows bridge days, 3 has a wider range. Average with temperature: 3 has the
-# Chronos that sees temperature, 4 also has the GAM with temperature for hourly.
+# Chronos that sees temperature, 4 also has the GAM with temperature for hourly, 5 also has
+# the Transformer for daily. The monthly training of that one does not change its version.
 VERSIONS = {
     "chronos": 1, "gam": 1, "lightgbm": 3, "average": 2, "naive": 1,
-    "lightgbm_temperature": 3, "average_temperature": 4, "chronos_temperature": 1,
-    "gam_temperature": 1,
+    "lightgbm_temperature": 3, "average_temperature": 5, "chronos_temperature": 1,
+    "gam_temperature": 1, "transformer_temperature": 1,
 }
 AVERAGES = {
     "average": ["chronos", "gam", "lightgbm"],
-    "average_temperature": ["chronos_temperature", "lightgbm_temperature", "gam_temperature"],
+    "average_temperature": ["chronos_temperature", "lightgbm_temperature", "gam_temperature", "transformer_temperature"],
 }
-# In the two-year test this one made the hourly average better, but not clearly the daily one.
+# In the two-year test the GAM made the hourly average better, but not clearly the daily one.
 LEFT_OUT = {("daily", "average_temperature"): ["gam_temperature"]}
+# The Transformer was not good enough for hourly load.
+ONLY = {"transformer_temperature": ["daily"]}
 # LightGBM's own 80% range held only about 70% of the values. Both sides are made this much
 # wider, which gave 80% on two years of forecasts before 20 September 2026. The averages use
 # the original ranges: theirs are close to 80% already.
@@ -55,7 +59,8 @@ WIDER = {
 }
 # All that run here. The plain Chronos is the live model: forecast.py runs it.
 ENTRANTS = [m for m in VERSIONS if m != "chronos" and m not in AVERAGES]
-WITH_TEMPERATURE = ["lightgbm_temperature", "chronos_temperature", "gam_temperature"]
+WITH_TEMPERATURE = ["lightgbm_temperature", "chronos_temperature", "gam_temperature", "transformer_temperature"]
+IN_PYTHON = ["chronos_temperature", "transformer_temperature"]
 SAME_RUN = pd.Timedelta(minutes=30)
 COLUMNS = ["made", "kind", "model", "version", "target", "p10", "p50", "p90"]
 BANDS = ["p10", "p50", "p90"]
@@ -74,6 +79,10 @@ BLOCK = {"hourly": 7, "daily": 14}
 EXPECTED_BY = ["chronos", "gam", "lightgbm"]
 BIG_CHANGE = {"hourly": 8.5, "daily": 5.7}
 MIN_BIG_DAYS = 28
+
+
+def models_for(kind, models=VERSIONS):
+    return [m for m in models if kind in ONLY.get(m, KINDS)]
 
 
 def temperature_for(kind, made, index, steps, past, forecasts):
@@ -133,7 +142,7 @@ def run_entrants(series, turns, processes, models=ENTRANTS, keep=True):
     The temperature forecasts they used are saved if `keep`.
     """
     models, used = list(models), []
-    past, pipeline, chronos = None, None, []
+    past, pipeline, ours = None, None, []
     if set(models) & set(WITH_TEMPERATURE):
         try:
             made = [turn[1] for turn in turns]
@@ -148,7 +157,7 @@ def run_entrants(series, turns, processes, models=ENTRANTS, keep=True):
         for i, (kind, made, n) in enumerate(turns):
             moments, skip = horizon(kind, series[kind].iloc[:n], made)
             steps = skip + forecast.KINDS[kind]["steps"]
-            entered = list(models)
+            entered = models_for(kind, models)
             if set(entered) & set(WITH_TEMPERATURE):
                 try:
                     known = temperature_for(kind, made, series[kind].index[:n], steps, past, forecasts)
@@ -157,18 +166,21 @@ def run_entrants(series, turns, processes, models=ENTRANTS, keep=True):
                 except ValueError as error:
                     print(f"::warning::{error}; the temperature models sit out")
                     entered = [m for m in entered if m not in WITH_TEMPERATURE]
-            if "chronos_temperature" in entered:
-                entered.remove("chronos_temperature")
+            for model in [m for m in IN_PYTHON if m in entered]:
+                entered.remove(model)
+                load = series[kind].iloc[:n]
                 try:  # one failing model must not stop the others
-                    pipeline = pipeline or forecast.load_model()
-                    bands = chronos_with_temperature(pipeline, series[kind].iloc[:n], known, steps)
-                    chronos.append(pd.DataFrame(bands, columns=BANDS).assign(
-                        job=i, model="chronos_temperature", h=range(1, steps + 1)
-                    ))
+                    if model == "chronos_temperature":
+                        pipeline = pipeline or forecast.load_model()
+                        bands = chronos_with_temperature(pipeline, load, known, steps)
+                    else:
+                        bands = transformer.predict(transformer.load_networks(load.index[-1]), load, known, steps)
+                    ours.append(pd.DataFrame(bands, columns=BANDS).assign(job=i, model=model, h=range(1, steps + 1)))
                 except Exception as error:
-                    print(f"::warning::chronos_temperature ({kind}) failed: {type(error).__name__}: {error}")
+                    print(f"::warning::{model} ({kind}) failed: {type(error).__name__}: {error}")
             jobs.append([i, kind, n, steps, " ".join(entered)])
             targets[i] = [(label(kind, moments[h]), h < skip) for h in range(steps)]
+        jobs = [job for job in jobs if job[-1]]  # some have no R model to run
         pd.DataFrame(jobs, columns=["job", "kind", "n", "steps", "models"]).to_csv(folder / "jobs.csv", index=False)
         for kind in {turn[0] for turn in turns}:
             known = series[kind]
@@ -176,14 +188,14 @@ def run_entrants(series, turns, processes, models=ENTRANTS, keep=True):
                 folder / f"{kind}.csv", index=False
             )
         command = ["Rscript", "scripts/competition.R", str(folder)]
-        needed = processes if any(job[-1] for job in jobs) else 0
+        needed = min(processes, len(jobs))
         running = [subprocess.Popen([*command, str(p), str(needed)], cwd=ROOT) for p in range(needed)]
         if any([process.wait() for process in running]):
             raise SystemExit("The R models failed")
         parts = sorted(folder.glob("out-*.csv"))
-        if not parts and not chronos:
+        if not parts and not ours:
             raise SystemExit("No model produced a forecast")
-        out = pd.concat([*(pd.read_csv(p) for p in parts), *chronos], ignore_index=True)
+        out = pd.concat([*(pd.read_csv(p) for p in parts), *ours], ignore_index=True)
         why = [pd.read_csv(p) for p in sorted(folder.glob("why-*.csv"))]
     if keep and used:
         temperature.save_forecasts(used)
@@ -255,7 +267,7 @@ def complete(entries, live):
     means, original = [], widen(both, back=True)
     for name, members in AVERAGES.items():
         for kind in KINDS:
-            used = [m for m in members if m not in LEFT_OUT.get((kind, name), [])]
+            used = [m for m in models_for(kind, members) if m not in LEFT_OUT.get((kind, name), [])]
             group = original[original["model"].isin(used) & (original["kind"] == kind)].groupby(["made", "kind", "target"])
             means.append(group[BANDS].mean()[group.size() == len(used)].reset_index().assign(model=name))
     both = pd.concat([both, *means], ignore_index=True)
@@ -324,10 +336,15 @@ def enter_update(series, now):
     print(f"Updated with newer data, not scored: {', '.join(kinds)}")
 
 
+def everyone(rows):
+    """How many models there are for the kind of each row."""
+    return rows["kind"].map({kind: len(models_for(kind)) for kind in KINDS})
+
+
 def replay(series, processes):
     replayed, log, entered = pd.read_csv(DATA / "replayed.csv"), forecast.read_log(), current(read_competition())
     # A live day counts only if all models of today entered it. Otherwise it is simulated.
-    entered = entered[entered.groupby(["kind", "made"])["model"].transform("nunique") == len(VERSIONS)]
+    entered = entered[entered.groupby(["kind", "made"])["model"].transform("nunique") == everyone(entered)]
     log = log[~log["made"].str[:10].isin([*replayed["made"].str[:10], *entered["made"].str[:10]])]
     live = pd.concat([replayed, log])
     live = live[live["kind"].isin(KINDS)]
@@ -335,8 +352,11 @@ def replay(series, processes):
     # Run only what is missing, so that a new model can join without repeating the others.
     known = set(zip(old["kind"], old["made"], old["model"]))
     pairs = live[["kind", "made"]].drop_duplicates()
-    missing = [m for m in ENTRANTS if any((k, t, m) not in known for k, t in pairs.itertuples(index=False))]
-    live = live[[any((k, t, m) not in known for m in missing) for k, t in zip(live["kind"], live["made"])]]
+    missing = [m for m in ENTRANTS if any(
+        (k, t, m) not in known for k, t in pairs.itertuples(index=False) if m in models_for(k)
+    )]
+    wanted = [*missing, *AVERAGES]  # an average can be new without a new model for that kind
+    live = live[[any((k, t, m) not in known for m in models_for(k, wanted)) for k, t in zip(live["kind"], live["made"])]]
     if live.empty:
         print("No missing days")
         return
@@ -374,7 +394,7 @@ def forecast_day(kind, target):
 def combine(live, replayed):
     """Live days, and simulated ones where there is no live day with all models."""
     day = [live["kind"], live["made"].str[:10]]
-    full = live[live.groupby(day)["model"].transform("nunique") == len(VERSIONS)]
+    full = live[live.groupby(day)["model"].transform("nunique") == everyone(live)]
     days = set(zip(full["kind"], full["made"].str[:10]))
     rest = replayed[[pair not in days for pair in zip(replayed["kind"], replayed["made"].str[:10])]]
     return pd.concat([rest.assign(live=False), full.assign(live=True)], ignore_index=True)
@@ -385,7 +405,7 @@ def rank(rows, kind, actual):
     rows = rows[(rows["kind"] == kind) & (rows["version"] == rows["model"].map(VERSIONS))]
     rows = rows.assign(actual=rows["target"].map(actual)).dropna(subset="actual")
     size = rows.groupby(["made", "target"])["model"].transform("nunique")
-    rows = rows[size == len(VERSIONS)].copy()
+    rows = rows[size == len(models_for(kind))].copy()
     if rows.empty:
         return None
     made = pd.to_datetime(rows["made"].str[:10])
@@ -444,7 +464,7 @@ def write_page_data(series):
             model: forecast.recent_origins(
                 kind, *(d[(d["kind"] == kind) & (d["model"] == model)] for d in (live, replayed)), model
             )
-            for model in VERSIONS if model != "chronos"
+            for model in models_for(kind) if model != "chronos"
         }
         for kind in KINDS
     }
@@ -498,7 +518,7 @@ def main():
         turns = [(kind, now, len(filled[kind])) for kind in KINDS]
         ran = run_entrants(filled, turns, len(turns), keep=False)[0].groupby(["kind", "model"]).size()
         print(ran.to_string())
-        missing = {(k, m) for k in KINDS for m in ENTRANTS} - set(ran.index)
+        missing = {(k, m) for k in KINDS for m in models_for(k, ENTRANTS)} - set(ran.index)
         if missing:
             raise SystemExit(f"Did not run: {sorted(missing)}")
         write_page_data(observed)
