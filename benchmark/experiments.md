@@ -35,7 +35,7 @@ How to read it:
 | Idea | Result | Tested |
 | --- | --- | --- |
 | GAM with temperature that keeps adjusting: one GAM per hour of the day (one in all for daily), then a Kalman filter on its effects | Hourly: +6% against the new average, where the live GAM is at +15%. Added to the new average: -2.5% (-1.4%, then -3.2%), range 78 to 82%. Daily: +10% alone, -1.2% added, could be chance. The gain comes from the adjusting, not from temperature | 2026-12-26 |
-| Our own small Transformer (encoder-decoder, 64 wide, 2+2 layers), retrained monthly, mean of 3 runs | Daily: +2% against the new average, and -3.8% when added to it (-2.5%, then -5.0%). Hourly: +11% alone, -1.1% added, could be chance, and its range is too narrow (72%). Larger or longer training was worse. Single runs differ, so several are needed | 2026-12-26 |
+| Our own small Transformer (encoder-decoder, 64 wide, 2+2 layers), retrained monthly, mean of 3 runs | Daily: +2% against the new average, and -3.8% when added to it (-2.5%, then -5.0%). Hourly: +11% alone, -1.1% added, could be chance, and its range is too narrow (72%). A wider network was no better, and longer training was worse. Single runs differ, so several are needed | 2026-12-26 |
 | Temperature and calendar (holidays, bridge days, year end) given to Chronos-2 | Chronos -3.5% daily and -6.4% hourly. The current average with it: -0.8% daily (could be chance) and -3.7% hourly, but most of that came from the first year (-7.3%, then -1.3%) | 2026-12-26 |
 
 ## Tried and left out
