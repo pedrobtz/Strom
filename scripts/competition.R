@@ -7,12 +7,9 @@
 
 source("benchmark/models.R")
 entrants <- list(
-  naive = list(hourly = list(), daily = list()),
-  gam = list(hourly = list(window = 2 * 8760, k = 12), daily = list(window = 8 * 365, k = 20)),
-  lightgbm = list(
-    hourly = list(window = 4 * 8760, leaves = 63, leaf_size = 200, rounds = 200),
-    daily = list(window = 7 * 365, leaves = 31, leaf_size = 100, rounds = 200)
-  )
+  naive = list(),
+  gam = list(window = 8 * 365, k = 20),
+  lightgbm = list(window = 7 * 365, leaves = 31, leaf_size = 100, rounds = 200)
 )
 
 REASONS <- c("season", "calendar", "recent", "temperature")
@@ -20,7 +17,7 @@ REASONS <- c("season", "calendar", "recent", "temperature")
 # The same model with three temperature columns added.
 entrants$lightgbm_temperature <- entrants$lightgbm
 # `slow`: how much past temperature is averaged, because buildings react slowly.
-entrants$gam_temperature <- list(hourly = list(window = 4 * 8760, slow = 48), daily = list(window = 8 * 365, slow = 3))
+entrants$gam_temperature <- list(window = 8 * 365, slow = 3)
 
 args <- commandArgs(trailingOnly = TRUE)
 folder <- args[1]
@@ -29,7 +26,7 @@ jobs <- jobs[(seq_len(nrow(jobs)) - 1) %% as.integer(args[3]) == as.integer(args
 series <- list()
 for (kind in unique(jobs$kind)) {
   d <- read.csv(file.path(folder, paste0(kind, ".csv")))
-  d$time <- if (kind == "hourly") as.POSIXct(d$time, format = "%Y-%m-%dT%H:%MZ", tz = "UTC") else as.Date(d$time)
+  d$time <- as.Date(d$time)
   series[[kind]] <- d
 }
 
@@ -43,7 +40,7 @@ for (i in seq_len(nrow(jobs))) {
   for (model in strsplit(job$models, " ")[[1]]) {
     # One failing model must not stop the others.
     tryCatch({
-      setting <- entrants[[model]][[job$kind]]
+      setting <- entrants[[model]]
       p <- if (model == "lightgbm") {
         fit_lightgbm(known, job$steps, setting, bridge = TRUE)
       } else if (model == "lightgbm_temperature") {

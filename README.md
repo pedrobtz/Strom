@@ -9,15 +9,15 @@ what happened.
 
 `index.html` is a static page with no build step. A GitHub Action
 ([update.yml](.github/workflows/update.yml)) refreshes the files in `data/` every
-morning, and again in the afternoon for newer data, or in case a source was down. If the hourly load
-cannot be fetched, the forecast uses the data already saved, up to five days old.
+morning, and again in the afternoon for newer data, or in case a source was down. If no new data
+can be fetched, the forecast uses what is already saved, up to five days old.
 
 ## Data
 
 | Source | Used for |
 |---|---|
-| [energy-charts.info](https://www.energy-charts.info/), hourly, CC BY 4.0 | `data/load-YYYY.csv`, average MW per hour (UTC), input for the forecast |
-| [Energy dashboard](https://energiedashboard.admin.ch/) of the Swiss Federal Office of Energy, daily, free to use with attribution | `data/official-daily.csv`, GWh per day. Used for daily and weekly values when a day is missing in the hourly data or more than 2% off |
+| [energy-charts.info](https://www.energy-charts.info/), hourly, CC BY 4.0 | `data/load-YYYY.csv`, average MW per hour (UTC), added up to days as input for the forecast |
+| [Energy dashboard](https://energiedashboard.admin.ch/) of the Swiss Federal Office of Energy, daily, free to use with attribution | `data/official-daily.csv`, GWh per day. Used when a day is missing in the hourly data or more than 2% off |
 | [Open-Meteo](https://open-meteo.com/), hourly, CC BY 4.0, free for non-commercial use | `data/temperature-YYYY.csv`, average of eight cities (UTC), and temperature forecasts, for the leaderboard models that use them |
 | [Swissgrid energy statistic](https://www.swissgrid.ch/en/home/operation/grid-data/generation.html), 15 minutes | `data/cantons.csv`, consumption by canton per day in GWh. Collected, not shown on the page |
 
@@ -30,11 +30,9 @@ official national consumption (*Landesverbrauch*), depending on the year.
 time series model with 28 million parameters, runs on the CPU of the GitHub runner.
 It sees past load only, not the weather or public holidays.
 
-| Series | Ahead | Made | Baseline to beat |
-|---|---|---|---|
-| Hourly, MW | 3 days | every day | same hour last week |
-| Daily, GWh | 14 days | every day | same weekday last week |
-| Weekly, GWh | 8 weeks | once a week | same week last year |
+It forecasts the load of the next 14 days, in GWh per day, every day. The baseline to beat is
+the same weekday of last week. Until 26 December 2026 there were also hourly and weekly
+forecasts. They are still in the logs, marked by `kind`.
 
 Each forecast has a median and an 80% range. `data/forecasts-YYYY.csv` is an
 append-only log: a forecast is written once, only for periods that have not started,
@@ -53,7 +51,7 @@ are never scored as live, and saved forecasts replace them day by day. `data/bac
 The page opens on the top-ranked model and lists the ranking below the chart. It compares
 Chronos with a GAM and LightGBM (both in R), the average of the three, LightGBM with
 temperature, Chronos with temperature, a GAM with temperature, a small Transformer with
-temperature (daily only), an average of these, and "same as last week", for the hourly and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
+temperature, an average of three of these, and "same as last week". `scripts/competition.py` runs right after the live forecast, on the
 same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
 A model that misses its turn misses that day. The ranking covers the last 90 days.
 
@@ -64,13 +62,13 @@ affected, and the averages use the original ranges. The benchmark below was run 
 bridge days and wider ranges.
 
 The GAM with temperature also keeps adjusting: with every new day, a Kalman filter updates how
-much each of its effects counts. It is part of the average with temperature for hourly load
-only, where tests showed a gain.
+much each of its effects counts. It is not part of the average with temperature, because it
+did not clearly help there.
 
 The Transformer (`scripts/transformer.py`) is a small neural network trained only on Swiss
 load, the mean of three. The nightly action trains it further once a month, on the newest
 data, and keeps the trained networks in `data/transformer/`. It is part of the average with
-temperature for daily load only. Hourly it was not good enough.
+temperature, together with Chronos and LightGBM.
 
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
@@ -79,7 +77,7 @@ for the slider in `data/weather-forecasts.csv`.
 
 "Why this forecast?" shows what moved a LightGBM forecast away from the mean of the last 7
 days: the season, the calendar, temperature and recent load. These are the SHAP values of
-the middle forecast, converted to MW or GWh so that they add up to it. `data/why.json` keeps
+the middle forecast, converted to GWh so that they add up to it. `data/why.json` keeps
 them for the last 100 days. The other models have no such chart.
 
 "Big changes" is the same score on the periods where Chronos, the GAM and LightGBM together
@@ -91,7 +89,7 @@ Settings are frozen. To change a model, raise its version in `competition.py`: i
 starts a new record. Then run `competition.py --replay`, which simulates its past days again.
 `data/competition-replayed.csv.gz` holds simulated entries for past
 days (`competition.py --replay`). They fill the 90 days until live days replace them one by
-one, and the page says how many of each there are. Weekly forecasts come from Chronos only.
+one, and the page says how many of each there are.
 
 ## Benchmark
 

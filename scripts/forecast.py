@@ -1,8 +1,9 @@
 """Forecast Swiss electricity load, log the forecast, and score earlier ones.
 
-Three series are forecast from data/load-*.csv: hourly (next 3 days, MW),
-daily (next 14 days, GWh) and weekly (next 8 weeks, GWh). Each gets a median and
-an 80% range from a small pretrained model, plus a simple baseline to beat.
+The daily load (next 14 days, GWh) is forecast from data/load-*.csv, which is hourly. It gets
+a median and an 80% range from a small pretrained model, plus a simple baseline to beat.
+Until 26 December 2026 there were hourly and weekly forecasts too: the logs still hold them,
+as another `kind`.
 
 data/forecasts-YYYY.csv is an append-only log: a day's forecast is written once,
 only for periods that have not started, and never changed afterwards.
@@ -34,13 +35,11 @@ REVISION = "ddec01313e50b6bc58ebaa92ede81bc24a3d9f9a"
 ZONE = "Europe/Zurich"
 CONTEXT = 8192  # the most history the model reads
 MAX_LAG = pd.Timedelta(days=5)
-SCORE_DAYS = {"hourly": 90, "daily": 90, "weekly": 365}
+SCORE_DAYS = 90
 # steps ahead; how many steps back the baseline looks; past periods on the chart;
 # how many days back the slider goes
 KINDS = {
-    "hourly": {"steps": 72, "season": 168, "show": 96, "slider": 90},
     "daily": {"steps": 14, "season": 7, "show": 42, "slider": 90},
-    "weekly": {"steps": 8, "season": 52, "show": 26, "slider": 364},
 }
 COLUMNS = ["made", "kind", "target", "p10", "p50", "p90", "baseline"]
 OFFICIAL = DATA / "official-daily.csv"
@@ -58,7 +57,6 @@ def load_series():
     hourly = pd.Series(raw["mw"].to_numpy(float), index=pd.to_datetime(raw["time"], utc=True))
     hourly = hourly.sort_index().asfreq("h")
     # The source sometimes skips an hour; bridge up to six so the day still counts.
-    # The hourly series keeps the hole: a guessed hour must not score a forecast.
     local = fill_short_gaps(hourly).tz_convert(ZONE)
     day = local.index.tz_localize(None).normalize()
     daily = local.groupby(day).agg(lambda v: v.sum(skipna=False)) / 1000
@@ -67,13 +65,7 @@ def load_series():
     ends = (daily.index + pd.Timedelta(days=1)).tz_localize(ZONE)
     expected = (ends - starts) / pd.Timedelta(hours=1)
     daily[local.groupby(day).size().to_numpy() != expected.to_numpy()] = np.nan
-    daily = with_official(daily.asfreq("D"), read_official())
-    monday = daily.index - pd.to_timedelta(daily.index.day_of_week, unit="D")
-    groups = daily.groupby(monday)
-    weekly = groups.agg(lambda v: v.sum(skipna=False))
-    weekly[groups.size() != 7] = np.nan
-    weekly = weekly.asfreq("7D")
-    return {"hourly": hourly, "daily": daily, "weekly": weekly}
+    return {"daily": with_official(daily.asfreq("D"), read_official())}
 
 
 def read_official():
@@ -127,12 +119,12 @@ def predict(model, contexts, steps):
 
 
 def baseline(values, steps, season):
-    """Repeat the last season: last week, or for weeks the same week last year."""
+    """Repeat the last season, which is last week."""
     return np.array([values[len(values) - season + h % season] for h in range(steps)])
 
 
-def label(kind, moment):
-    return moment.strftime("%Y-%m-%dT%H:%MZ" if kind == "hourly" else "%Y-%m-%d")
+def label(moment):
+    return moment.strftime("%Y-%m-%d")
 
 
 def read_log():
@@ -178,7 +170,7 @@ def newest_start(kind, log):
 
 def horizon(kind, past, now):
     """Return the periods after the known data, and how many of them have started by `now`."""
-    clock = now if kind == "hourly" else now.tz_convert(ZONE).tz_localize(None)
+    clock = now.tz_convert(ZONE).tz_localize(None)
     step = past.index.freq
     targets = pd.date_range(past.index[-1] + step, periods=KINDS[kind]["steps"] + 200, freq=step)
     return targets, int((targets <= clock).sum())
@@ -194,8 +186,8 @@ def forecast_rows(model, kind, past, now):
     base = baseline(values, steps, spec["season"])
     rows = []
     for h in range(steps):
-        numbers = [f"{v:.0f}" if kind == "hourly" else f"{v:.1f}" for v in (*bands[h], base[h])]
-        rows.append([now.strftime("%Y-%m-%dT%H:%MZ"), kind, label(kind, targets[h]), *numbers])
+        numbers = [f"{v:.1f}" for v in (*bands[h], base[h])]
+        rows.append([now.strftime("%Y-%m-%dT%H:%MZ"), kind, label(targets[h]), *numbers])
     return rows[skip:], rows[:skip]
 
 
@@ -205,28 +197,20 @@ def make_forecasts(series, now):
     model, rows, started, updates, stale = None, [], [], [], []
     for kind in KINDS:
         past = history(series[kind])
-        clock = now if kind == "hourly" else local_now
-        step = past.index.freq
-        # The current week is always unfinished, so weekly data may lag by one more week.
-        allowed = MAX_LAG + pd.Timedelta(days=7 if kind == "weekly" else 0)
-        if clock - (past.index[-1] + step) > allowed:
+        if local_now - (past.index[-1] + past.index.freq) > MAX_LAG:
             print(f"::warning::{kind}: data ends at {past.index[-1]}, too old to forecast from")
             stale.append(kind)
             continue
         previous = log[log["kind"] == kind]["made"]
-        if kind == "weekly":
-            week = local_now.normalize() - pd.Timedelta(days=local_now.weekday())
-            done = (pd.to_datetime(previous, utc=True).dt.tz_convert(ZONE).dt.tz_localize(None) >= week).any()
-        else:
-            done = previous.str.startswith(now.strftime("%Y-%m-%d")).any()
-        if done and label(kind, past.index[-1]) < newest_start(kind, log):
+        done = previous.str.startswith(now.strftime("%Y-%m-%d")).any()
+        if done and label(past.index[-1]) < newest_start(kind, log):
             print(f"{kind}: already forecast, no newer data")
             continue
         model = model or load_model()
         new, begun = forecast_rows(model, kind, past, now)
         if done:
             updates += begun + new
-            print(f"{kind}: updated with data to {label(kind, past.index[-1])}, not scored")
+            print(f"{kind}: updated with data to {label(past.index[-1])}, not scored")
             continue
         rows += new
         started += begun
@@ -242,28 +226,20 @@ def make_forecasts(series, now):
     return stale
 
 
-def known_until(kind, now):
-    """The last period whose data would normally have arrived by `now`."""
-    today = now.tz_convert(ZONE).tz_localize(None).normalize()
-    return {
-        "hourly": now.floor("h") - pd.Timedelta(hours=5),
-        "daily": today - pd.Timedelta(days=1),
-        "weekly": today - pd.Timedelta(days=today.day_of_week + 7),
-    }[kind]
+def known_until(now):
+    """The last day whose data would normally have arrived by `now`."""
+    return now.tz_convert(ZONE).tz_localize(None).normalize() - pd.Timedelta(days=1)
 
 
 def replay(series):
     """Repeat past mornings with only the data that had arrived by then."""
     model = load_model()
-    last = series["hourly"].last_valid_index().normalize()
+    last = series["daily"].last_valid_index().tz_localize("UTC") + pd.Timedelta(days=1)
     rows, started = [], []
     for kind, spec in KINDS.items():
         for day in pd.date_range(last - pd.Timedelta(days=spec["slider"]), last, freq="D"):
             now = day + pd.Timedelta(hours=4, minutes=43)  # the scheduled time
-            today = now.tz_convert(ZONE).tz_localize(None).normalize()
-            if kind == "weekly" and today.day_of_week != 0:
-                continue
-            past = history(series[kind].loc[: known_until(kind, now)])
+            past = history(series[kind].loc[: known_until(now)])
             new, begun = forecast_rows(model, kind, past, now)
             rows += new
             started += begun
@@ -274,7 +250,7 @@ def replay(series):
 
 def recent_origins(kind, saved, replayed, model="chronos"):
     """The forecasts the slider can go back to, oldest first."""
-    spec, digits = KINDS[kind], 0 if kind == "hourly" else 1
+    spec = KINDS[kind]
     # A forecast that was really saved replaces the replay of the same day.
     replayed = replayed[~replayed["made"].str[:10].isin(saved["made"].str[:10])]
     both = pd.concat([replayed.assign(saved=False), saved.assign(saved=True)])
@@ -297,31 +273,31 @@ def recent_origins(kind, saved, replayed, model="chronos"):
             "saved": saved_now,
             "started": 0 if begun is None else len(begun),  # leading periods that are not scored
             "start": rows["target"].iloc[0],
-            **bands_of(rows, digits),
+            **bands_of(rows),
         })
     update = read_update()
     update = update[(update["kind"] == kind) & (update["model"] == model)].sort_values("target")
     if len(update) and update["made"].iloc[0] > origins[-1]["made"]:
         made = pd.Timestamp(update["made"].iloc[0])
-        moment = label(kind, made if kind == "hourly" else made.tz_convert(ZONE))
+        moment = label(made.tz_convert(ZONE))
         origins.append({
             "made": update["made"].iloc[0],
             "saved": True,
             "update": True,
             "started": int((update["target"] <= moment).sum()),
             "start": update["target"].iloc[0],
-            **bands_of(update, digits),
+            **bands_of(update),
         })
     return origins
 
 
-def bands_of(rows, digits):
-    return {q: [round(v, digits) for v in rows[q].astype(float)] for q in ("p10", "p50", "p90")}
+def bands_of(rows):
+    return {q: [round(v, 1) for v in rows[q].astype(float)] for q in ("p10", "p50", "p90")}
 
 
 def slider_data(kind, series, saved):
     """Everything the chart needs to show any recent forecast against what happened."""
-    spec, digits = KINDS[kind], 0 if kind == "hourly" else 1
+    spec = KINDS[kind]
     path = DATA / "replayed.csv"
     replayed = pd.read_csv(path) if path.exists() else pd.DataFrame(columns=COLUMNS)
     origins = recent_origins(kind, saved, replayed[replayed["kind"] == kind])
@@ -329,8 +305,8 @@ def slider_data(kind, series, saved):
     actual = series.loc[first : series.last_valid_index()]
     return {
         "actual": {
-            "start": label(kind, actual.index[0]),
-            "values": [None if np.isnan(v) else round(v, digits) for v in actual],
+            "start": label(actual.index[0]),
+            "values": [None if np.isnan(v) else round(v, 1) for v in actual],
         },
         "origins": origins,
     }
@@ -353,9 +329,9 @@ def write_page_data(series):
     page = {"model": MODEL}
     for kind in KINDS:
         actual = series[kind].dropna()
-        known = {label(kind, t): v for t, v in actual.items()}
+        known = {label(t): v for t, v in actual.items()}
         rows = log[log["kind"] == kind].sort_values("made")
-        since = label(kind, actual.index[-1] - pd.Timedelta(days=SCORE_DAYS[kind]))
+        since = label(actual.index[-1] - pd.Timedelta(days=SCORE_DAYS))
         scored = rows[rows["target"].isin(known) & (rows["target"] > since)]
         page[kind] = {
             **slider_data(kind, series[kind], rows),
@@ -373,15 +349,13 @@ def backtest(series):
     for kind, spec in KINDS.items():
         past = history(series[kind])
         values, steps = past.to_numpy(), spec["steps"]
-        year = {"hourly": 8760, "daily": 365, "weekly": 52}[kind]
-        gap = {"hourly": 24 * 7 + 5, "daily": 8, "weekly": 1}[kind]
-        origins = range(len(values) - steps, len(values) - year, -gap)
+        origins = range(len(values) - steps, len(values) - 365, -8)
         bands = np.concatenate([predict(model, [values[:o]], steps) for o in origins])
         base = np.stack([baseline(values[:o], steps, spec["season"]) for o in origins])
         actual = np.stack([values[o : o + steps] for o in origins])
         result[kind] = summarise(actual.ravel(), *(bands[..., q].ravel() for q in range(3)), base.ravel())
         print(kind, result[kind], flush=True)
-    result["until"] = label("daily", history(series["daily"]).index[-1])
+    result["until"] = label(history(series["daily"]).index[-1])
     (DATA / "backtest.json").write_text(json.dumps(result) + "\n")
 
 
@@ -400,7 +374,7 @@ def main():
         return
     stale = make_forecasts(series, pd.Timestamp.now(tz="UTC"))
     write_page_data(series)
-    if "hourly" in stale:  # the source has stopped, not just skipped some hours
+    if stale:  # both sources have stopped
         raise SystemExit("No recent load data")
 
 

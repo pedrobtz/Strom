@@ -97,21 +97,16 @@ a { color: inherit; }
   <h1>Electricity forecast for Switzerland</h1>
   <p id="status" role="status">Loading data…</p>
   <div id="content" hidden>
-    <div class="filter"><label>Show <select id="horizon">
-      <option value="daily">Next 14 days, by day</option>
-      <option value="hourly">Next 3 days, by hour</option>
-      <option value="weekly">Next 8 weeks, by week</option>
-    </select></label>
-    <label>Model <select id="model"></select></label></div>
+    <div class="filter"><label>Model <select id="model"></select></label></div>
     <section class="card">
       <h2 id="forecast-title"></h2>
-      <p class="muted" id="forecast-sub"></p>
+      <p class="muted" id="forecast-sub">Next 14 days. Gigawatt-hours (GWh) per day. The axis does not start at zero.</p>
       <div class="legend muted">
         <span><i class="key"></i>Actual</span>
         <span><i class="key forecast"></i>Forecast</span>
         <span><i class="key forecast-area"></i>80% range</span>
-        <span class="free"><i class="key weekend"></i>Weekend</span>
-        <span class="free"><i class="key holiday"></i>Public holiday</span>
+        <span><i class="key weekend"></i>Weekend</span>
+        <span><i class="key holiday"></i>Public holiday</span>
       </div>
       <div class="plot" id="forecast"></div>
       <div id="temperature-part" hidden>
@@ -137,7 +132,7 @@ a { color: inherit; }
         <div class="plot why" id="why"></div>
         <details><summary>What the colours mean</summary><dl class="muted">
           <dt>Time of year</dt><dd>What the model has learned about this part of the year. Around Christmas it includes some of the holiday effect.</dd>
-          <dt id="why-calendar"></dt><dd>Working days, weekends, public holidays, bridge days (one working day between a holiday and a weekend) and the days around New Year<span id="why-hour"></span>.</dd>
+          <dt>Weekday and holidays</dt><dd>Working days, weekends, public holidays, bridge days (one working day between a holiday and a weekend) and the days around New Year.</dd>
           <dt>Temperature</dt><dd>The temperature forecast for up to 7 days, then what is normal for the season.</dd>
           <dt>Recent load</dt><dd>The last days and weeks, and the same time last year.</dd>
           <dt>How to read it</dt><dd>These parts (SHAP values) add up to the forecast. They show how the model got there, not what causes electricity use. Inputs that change together, such as season and temperature, share the effect between them.</dd>
@@ -259,11 +254,10 @@ function table(host, head, rows) {
 
 
 /* One past or current forecast, against what happened before and after it was made. */
-const STEP = { hourly: 36e5, daily: DAY, weekly: 7 * DAY };
 const stamp = key => Date.parse(key.length > 10 ? key : key + "T00:00Z");
-function forecastPoints(kind, data, origin) {
-  const step = STEP[kind], start = stamp(origin.start), first = stamp(data.actual.start);
-  const before = { hourly: 96, daily: 42, weekly: 26 }[kind];
+function forecastPoints(data, origin) {
+  const step = DAY, start = stamp(origin.start), first = stamp(data.actual.start);
+  const before = 42;
   return Array.from({ length: before + origin.p50.length }, (_, i) => {
     const t = start + (i - before) * step, k = i - before;
     const p = { t, actual: data.actual.values[Math.round((t - first) / step)] ?? undefined };
@@ -298,13 +292,11 @@ function holidaysOf(year) {
     [day(easter + 39 * DAY), "Ascension Day"], [day(easter + 50 * DAY), "Whit Monday"],
   ]);
 }
-const swissDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" });
 const holidays = new Map();
-/* Mark each point with the kind of day it falls on. A week has every kind, so weeks stay unmarked. */
-function markDays(kind, pts) {
-  if (kind === "weekly") return;
+/* Mark each point with the kind of day it falls on. */
+function markDays(pts) {
   for (const p of pts) {
-    const date = kind === "hourly" ? swissDay.format(p.t) : new Date(p.t).toISOString().slice(0, 10), year = Number(date.slice(0, 4));
+    const date = new Date(p.t).toISOString().slice(0, 10), year = Number(date.slice(0, 4));
     if (!holidays.has(year)) holidays.set(year, holidaysOf(year));
     const name = holidays.get(year).get(date);
     if (name) Object.assign(p, { free: "holiday", day: name });
@@ -317,19 +309,21 @@ function shadeDays(f, pts, x, step) {
     if (pts[i].free) svgEl("rect", { x: x(pts[i].t), width: x(pts[j - 1].t + step) - x(pts[i].t), y: f.top, height: f.bottom - f.top, fill: `var(--${pts[i].free})` }, f.svg);
   }
 }
-function dates(f, pts, x, hourly, show) {
-  const marks = pts.filter(p => !hourly || show(p.t, { hour: "2-digit", hourCycle: "h23" }) === "00");
-  const every = Math.ceil(marks.length / Math.max(2, Math.floor((f.right - f.left) / 74)));
-  marks.forEach((p, i) => {
-    if (i % every === 0 && x(p.t) < f.right - 8) svgEl("text", { x: x(p.t), y: f.h - 6, "text-anchor": i || hourly ? "middle" : "start" }, f.svg, show(p.t, { day: "numeric", month: "short" }));
+function dates(f, pts, x) {
+  const every = Math.ceil(pts.length / Math.max(2, Math.floor((f.right - f.left) / 74)));
+  pts.forEach((p, i) => {
+    if (i % every === 0 && x(p.t) < f.right - 8) svgEl("text", { x: x(p.t), y: f.h - 6, "text-anchor": i ? "middle" : "start" }, f.svg, show(p.t, { day: "numeric", month: "short" }));
   });
 }
+/* Dates are whole Swiss days, kept as midnight UTC. */
+const show = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...o }).format(t);
+const title = p => show(p.t, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) + (p.day ? ` · ${p.day}` : "");
 /* Temperature on the periods of the chart: measured, and forecast at that moment.
    The lines break where those of the chart do. "seen" stops where consumption stops; "used" starts
    with the forecast, and is measured temperature until the moment the forecast was made. */
-function addTemperature(kind, temperature, origin, pts, known) {
-  const { actual, forecasts } = temperature[kind], ahead = forecasts[origin.made];
-  const at = (s, t) => s?.values[Math.round((t - stamp(s.start)) / STEP[kind])] ?? undefined;
+function addTemperature(temperature, origin, pts, known) {
+  const { actual, forecasts } = temperature.daily, ahead = forecasts[origin.made];
+  const at = (s, t) => s?.values[Math.round((t - stamp(s.start)) / DAY)] ?? undefined;
   pts.forEach(p => { 
     p.warm = at(actual, p.t);
     p.expected = at(ahead, p.t);
@@ -347,8 +341,8 @@ function unbroken(pts, k, step) {
     return r;
   }, []);
 }
-function drawTemperature(kind, pts, axis, mark, title, show) {
-  const step = STEP[kind], f = frame($("temperature"), `Line chart of temperature in Switzerland, ${kind}, for the same time as the chart above.`, 50);
+function drawTemperature(pts, axis, mark, title) {
+  const step = DAY, f = frame($("temperature"), `Line chart of temperature in Switzerland, daily, for the same time as the chart above.`, 50);
   f.top = 8;
   const { lo, hi, ticks } = axis;
   const t0 = pts[0].t, t1 = pts.at(-1).t + step;
@@ -357,7 +351,7 @@ function drawTemperature(kind, pts, axis, mark, title, show) {
   shadeDays(f, pts, x, step);
   yAxis(f, ticks, y);
   svgEl("line", { x1: f.left, x2: f.right, y1: f.bottom, y2: f.bottom, stroke: "var(--axis)" }, f.svg);
-  dates(f, pts, x, kind === "hourly", show);
+  dates(f, pts, x);
   svgEl("line", { x1: x(mark), x2: x(mark), y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, f.svg);
   const weight = f.w < 480 ? 1.5 : 2;
   unbroken(pts, "used", step).forEach((ahead, i) => {
@@ -380,21 +374,18 @@ function drawTemperature(kind, pts, axis, mark, title, show) {
     },
     () => hair.setAttribute("visibility", "hidden"));
 }
-function drawForecast(kind, data, origin, axes, temperature) {
-  const hourly = kind === "hourly", digits = hourly ? 0 : 1, unit = hourly ? "MW" : "GWh";
-  const step = STEP[kind], made = stamp(origin.made);
-  const pts = forecastPoints(kind, data, origin);
-  markDays(kind, pts);
-  if (temperature) addTemperature(kind, temperature, origin, pts, stamp(data.actual.start) + (data.actual.values.length - 1) * step);
-  const f = frame($("forecast"), `Line chart of electricity load, ${kind}: the forecast made on ${madeText(origin)} and what happened.`, 50);
+function drawForecast(data, origin, axes, temperature) {
+  const step = DAY, made = stamp(origin.made);
+  const pts = forecastPoints(data, origin);
+  markDays(pts);
+  if (temperature) addTemperature(temperature, origin, pts, stamp(data.actual.start) + (data.actual.values.length - 1) * step);
+  const f = frame($("forecast"), `Line chart of electricity load, daily: the forecast made on ${madeText(origin)} and what happened.`, 50);
   const { lo, hi, ticks } = axes.load;
-  /* A value covers its whole hour, day or week, so it is drawn as a flat step over that time. */
+  /* A value covers its whole day, so it is drawn as a flat step over that time. */
   const wide = step;
   const t0 = pts[0].t, t1 = pts.at(-1).t + wide;
   const x = t => f.left + (t - t0) / (t1 - t0) * (f.right - f.left);
   const y = v => f.bottom - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (f.bottom - f.top);
-  const zone = hourly ? "Europe/Zurich" : "UTC";
-  const show = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...o }).format(t);
   /* The forecast grows out of the last value that was complete when it was made. */
   const base = pts.findLast(p => p.mid === undefined && p.actual !== undefined && p.t + step <= made);
   const ahead = pts.filter(p => p.mid !== undefined);
@@ -410,33 +401,29 @@ function drawForecast(kind, data, origin, axes, temperature) {
   svgEl("text", { x: mx, y: f.top - 8, "text-anchor": "middle" }, f.svg, "Forecast starts");
   stepLine(f, x, y, wide, "var(--forecast)", weight)(ahead, "mid");
   unbroken(pts, "actual", step).forEach(r => stepLine(f, x, y, wide, "var(--series)", weight)(r, "actual"));
-  dates(f, pts, x, hourly, show);
-  const title = p => (hourly
-    ? show(p.t, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-    : (kind === "weekly" ? "Week from " : "") + show(p.t, { weekday: "short", day: "numeric", month: "short", year: "numeric" })) + (p.day ? ` · ${p.day}` : "");
+  dates(f, pts, x);
   const middle = p => x(p.t + wide / 2);
   const hair = svgEl("line", { y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", visibility: "hidden" }, f.svg);
   interact(f, pts.length,
     px => pts.reduce((b, p, i) => (Math.abs(middle(p) - px) < Math.abs(middle(pts[b]) - px) ? i : b), 0),
     i => {
       const p = pts[i], rows = [];
-      if (p.actual !== undefined) rows.push([`${fmt(p.actual, digits)} ${unit}`, "actual", ""]);
-      if (p.mid !== undefined) rows.push([`${fmt(p.mid, digits)} ${unit}`, "forecast", "forecast"], [`${fmt(p.lo, digits)}–${fmt(p.hi, digits)}`, "80% range", "forecast-area"]);
+      if (p.actual !== undefined) rows.push([`${fmt(p.actual, 1)} GWh`, "actual", ""]);
+      if (p.mid !== undefined) rows.push([`${fmt(p.mid, 1)} GWh`, "forecast", "forecast"], [`${fmt(p.lo, 1)}–${fmt(p.hi, 1)}`, "80% range", "forecast-area"]);
       hair.setAttribute("x1", middle(p)); hair.setAttribute("x2", middle(p)); hair.setAttribute("visibility", "visible");
       showTip(f, middle(p), title(p), rows);
     },
     () => hair.setAttribute("visibility", "hidden"));
-  if (temperature) drawTemperature(kind, pts, axes.warm, ahead[0].t, title, show);
-  const cell = (v, d = digits) => (v === undefined ? "–" : fmt(v, d));
-  table($("forecast-table"), [kind === "weekly" ? "Week" : "Time", `Actual (${unit})`, "Forecast", "80% range", ...(temperature ? ["Measured °C", "Forecast °C"] : [])],
+  if (temperature) drawTemperature(pts, axes.warm, ahead[0].t, title);
+  const cell = (v, d = 1) => (v === undefined ? "–" : fmt(v, d));
+  table($("forecast-table"), ["Day", "Actual (GWh)", "Forecast", "80% range", ...(temperature ? ["Measured °C", "Forecast °C"] : [])],
     [...pts].reverse().map(p => [title(p), cell(p.actual), cell(p.mid), p.mid === undefined ? "–" : `${cell(p.lo)}–${cell(p.hi)}`, ...(temperature ? [cell(p.warm, 1), cell(p.expected, 1)] : [])]));
 }
 
 
 /* What moves a forecast away from the last week's mean load: bars stacked above and below zero. */
-const REASONS = { season: ["Time of year", "season"], calendar: ["", "calendar"], temperature: ["Temperature", "warmth"], recent: ["Recent load", "recent"] };
+const REASONS = { season: ["Time of year", "season"], calendar: ["Weekday and holidays", "calendar"], temperature: ["Temperature", "warmth"], recent: ["Recent load", "recent"] };
 const signed = (v, digits) => (v < 0 ? "−" : "+") + fmt(Math.abs(v), digits);
-const reasonName = (k, hourly) => (k === "calendar" ? (hourly ? "Hour, weekday and holidays" : "Weekday and holidays") : REASONS[k][0]);
 /* One axis for all forecasts of a model, so that it does not jump with the slider. */
 function whyAxis(forecasts) {
   let lo = 0, hi = 0;
@@ -452,27 +439,23 @@ function whyAxis(forecasts) {
   for (let t = lo; t <= hi + step / 2; t += step) ticks.push(Math.round(t));
   return { lo, hi, ticks };
 }
-function drawWhy(kind, why, axis) {
-  const hourly = kind === "hourly", digits = hourly ? 0 : 1, unit = hourly ? "MW" : "GWh";
-  const step = STEP[kind], used = Object.keys(REASONS).filter(k => why[k]);
-  $("why-note").textContent = `How far each part moves the forecast up or down from the average of the last 7 days known, ${fmt(why.level, digits)} ${unit}. The black line is the total.`;
-  $("why-calendar").textContent = reasonName("calendar", hourly);
-  $("why-hour").textContent = hourly ? ", and the hour of the day" : "";
+function drawWhy(why, axis) {
+  const step = DAY, used = Object.keys(REASONS).filter(k => why[k]);
+  $("why-note").textContent = `How far each part moves the forecast up or down from the average of the last 7 days known, ${fmt(why.level, 1)} GWh. The black line is the total.`;
   $("why-legend").replaceChildren(...used.map(k => {
     const item = htmlEl("span");
     htmlEl("i", "key " + REASONS[k][1], item);
-    item.append(reasonName(k, hourly));
+    item.append(REASONS[k][0]);
     return item;
   }));
   const pts = why.recent.map((_, i) => ({ t: stamp(why.start) + i * step, parts: used.map(k => why[k][i]) }));
   pts.forEach(p => { p.total = sum(p.parts); });
-  markDays(kind, pts);
-  const f = frame($("why"), `Stacked bar chart, ${kind}: how much each group of inputs moves the forecast up or down.`, 50);
+  markDays(pts);
+  const f = frame($("why"), `Stacked bar chart, daily: how much each group of inputs moves the forecast up or down.`, 50);
   f.top = 8;
   const t0 = pts[0].t, t1 = pts.at(-1).t + step;
   const x = t => f.left + (t - t0) / (t1 - t0) * (f.right - f.left);
   const y = v => f.bottom - (v - axis.lo) / (axis.hi - axis.lo) * (f.bottom - f.top);
-  const show = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: hourly ? "Europe/Zurich" : "UTC", ...o }).format(t);
   axis.ticks.forEach(v => {
     svgEl("line", { x1: f.left, x2: f.right, y1: y(v), y2: y(v), stroke: "var(--grid)" }, f.svg);
     svgEl("text", { x: f.left - 8, y: y(v) + 4, "text-anchor": "end" }, f.svg, v ? signed(v, 0) : "0");
@@ -491,8 +474,7 @@ function drawWhy(kind, why, axis) {
   /* The line has a white edge, to stand out from the bars. */
   stepLine(f, x, y, step, "var(--surface)", 4)(pts, "total");
   stepLine(f, x, y, step, "var(--ink)", f.w < 480 ? 1.5 : 2)(pts, "total");
-  dates(f, pts, x, hourly, show);
-  const title = p => show(p.t, { weekday: "short", day: "numeric", month: "short", ...(hourly ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : { year: "numeric" }) }) + (p.day ? ` · ${p.day}` : "");
+  dates(f, pts, x);
   const middle = p => x(p.t + step / 2);
   const hair = svgEl("line", { y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", visibility: "hidden" }, f.svg);
   interact(f, pts.length,
@@ -501,8 +483,8 @@ function drawWhy(kind, why, axis) {
       const p = pts[i];
       hair.setAttribute("x1", middle(p)); hair.setAttribute("x2", middle(p)); hair.setAttribute("visibility", "visible");
       showTip(f, middle(p), title(p), [
-        ...used.map((k, j) => [signed(p.parts[j], digits), reasonName(k, hourly), REASONS[k][1]]),
-        [`${fmt(why.level + p.total, digits)} ${unit}`, `forecast (${signed(p.total, digits)})`, null]]);
+        ...used.map((k, j) => [signed(p.parts[j], 1), REASONS[k][0], REASONS[k][1]]),
+        [`${fmt(why.level + p.total, 1)} GWh`, `forecast (${signed(p.total, 1)})`, null]]);
     },
     () => hair.setAttribute("visibility", "hidden"));
 }
@@ -512,14 +494,14 @@ const madeText = o => new Date(stamp(o.made)).toLocaleString("en-GB", { timeZone
 
 const MODELS = {
   chronos: ["Chronos-2-small", "Pretrained foundation model"],
-  gam: ["GAM", "Smooth curves for hour, type of day and season"],
+  gam: ["GAM", "Smooth curves for type of day and season"],
   lightgbm: ["LightGBM", "Boosted trees that know bridge days"],
   average: ["Average of the three", "Mean of Chronos, GAM and LightGBM"],
   lightgbm_temperature: ["LightGBM + temperature", "LightGBM that also sees the temperature forecast"],
   chronos_temperature: ["Chronos + temperature", "Chronos that also sees the temperature forecast"],
   gam_temperature: ["GAM + temperature", "GAM that sees the temperature forecast and adjusts every day"],
   transformer_temperature: ["Transformer + temperature", "Neural network trained only on Swiss load"],
-  average_temperature: ["Average with temperature", "Mean of Chronos and LightGBM, hourly also GAM, daily also Transformer"],
+  average_temperature: ["Average with temperature", "Mean of Chronos, LightGBM and Transformer"],
   naive: ["Same as last week", "The bar to beat"],
 };
 const dayText = key => new Date(stamp(key)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
@@ -532,26 +514,22 @@ const temperatureNote = (model, known) => "Average of eight cities. "
 /* board and entries may be null: the page then shows the live model only. No temperature, no strip. */
 function startForecast(live, test, board, entries, temperature, why) {
   /* Data can be newer than a cached page: leave out models that this page does not know. */
-  for (const result of Object.values(board?.ranking ?? {})) if (result) result.table = result.table.filter(row => row.model in MODELS);
-  const ranking = kind => (entries && board?.ranking?.[kind]?.table.map(row => row.model)) || ["chronos"];
-  const originsOf = (kind, model) => (model === "chronos" ? live[kind].origins : entries[kind][model]);
-  const dayOf = (kind, model) => originsOf(kind, model).at(-1)?.made.slice(0, 10) ?? "";
+  const result = board?.ranking?.daily;
+  if (result) result.table = result.table.filter(row => row.model in MODELS);
+  const models = (entries && result?.table.map(row => row.model)) || ["chronos"];
+  const originsOf = model => (model === "chronos" ? live.daily.origins : entries.daily[model]);
+  const dayOf = model => originsOf(model).at(-1)?.made.slice(0, 10) ?? "";
   /* The best model that has a forecast from the latest day; one that missed it would show an old one. */
-  function topModel(kind) {
-    const models = ranking(kind), newest = models.map(m => dayOf(kind, m)).sort().at(-1);
-    return models.find(m => dayOf(kind, m) === newest);
-  }
+  const newest = models.map(dayOf).sort().at(-1), top = models.find(m => dayOf(m) === newest);
   let chosen = null;   // the model the reader picked; null means the top one
   let model = "chronos";
-  const axes = Object.fromEntries(["hourly", "daily", "weekly"].map(kind =>
-    [kind, fixedAxes(live[kind], [live[kind].origins, ...Object.values(entries?.[kind] ?? {})].flat(), temperature?.[kind])]));
+  const axes = fixedAxes(live.daily, [live.daily.origins, ...Object.values(entries?.daily ?? {})].flat(), temperature?.daily);
   const whyAxes = {};
-  const names = { hourly: "hour", daily: "day", weekly: "week" };
   const slider = $("origin");
   let shown = null;   // date of the chosen forecast; null means the latest
 
   function move() {
-    const kind = $("horizon").value, data = { ...live[kind], origins: originsOf(kind, model) }, last = data.origins.length - 1;
+    const data = { ...live.daily, origins: originsOf(model) }, last = data.origins.length - 1;
     const i = Number(slider.value), origin = data.origins[i];
     shown = i === last ? null : origin.made;
     slider.setAttribute("aria-valuetext", madeText(origin));
@@ -561,28 +539,27 @@ function startForecast(live, test, board, entries, temperature, why) {
       : origin.saved
       ? "Saved at that time and not changed since."
       : "Reconstructed: the same model, run later on the data available at that time.");
-    const done = forecastPoints(kind, data, origin).filter(p => p.scored && p.actual !== undefined);
+    const done = forecastPoints(data, origin).filter(p => p.scored && p.actual !== undefined);
     const begun = origin.started ?? 0, due = origin.p50.length - begun;
-    if (begun && !origin.update) $("origin-kind").textContent += ` The first ${begun === 1 ? names[kind] : `${begun} ${names[kind]}s`} had already started by then and ${begun === 1 ? "is" : "are"} not scored.`;
+    if (begun && !origin.update) $("origin-kind").textContent += ` The first ${begun === 1 ? "day" : `${begun} days`} had already started by then and ${begun === 1 ? "is" : "are"} not scored.`;
     const error = 100 * sum(done.map(p => Math.abs(p.mid - p.actual) / p.actual)) / done.length;
     const inside = done.filter(p => p.actual >= p.lo && p.actual <= p.hi).length;
     $("origin-result").textContent = done.length
-      ? `Off by ${error.toFixed(1)}% on average; ${inside} of ${done.length} ${names[kind]}${done.length === 1 ? "" : "s"} inside the 80% range.`
+      ? `Off by ${error.toFixed(1)}% on average; ${inside} of ${done.length} day${done.length === 1 ? "" : "s"} inside the 80% range.`
         + (done.length < due ? ` ${due - done.length} still to come.` : "")
       : "Nothing to compare with yet.";
     $("origin-latest").disabled = i === last;
     $("temperature-part").hidden = !temperature;
-    if (temperature) $("temperature-note").textContent = temperatureNote(model, origin.made in temperature[kind].forecasts);
-    document.querySelectorAll(".free").forEach(e => { e.hidden = kind === "weekly"; });
-    drawForecast(kind, data, origin, axes[kind], temperature);
-    const all = why?.[kind]?.[model], reasons = all?.[origin.made];
+    if (temperature) $("temperature-note").textContent = temperatureNote(model, origin.made in temperature.daily.forecasts);
+    drawForecast(data, origin, axes, temperature);
+    const all = why?.daily?.[model], reasons = all?.[origin.made];
     $("why-part").hidden = !reasons;
-    if (reasons) drawWhy(kind, reasons, whyAxes[kind + model] ??= whyAxis(all));
+    if (reasons) drawWhy(reasons, whyAxes[model] ??= whyAxis(all));
   }
   function drawBoard() {
-    const kind = $("horizon").value, result = board.ranking[kind], host = $("board");
+    const host = $("board");
     if (board.big_change) {
-      $("big-cutoff").textContent = `${board.big_change[kind]}%`;
+      $("big-cutoff").textContent = `${board.big_change.daily}%`;
       $("big-needed").textContent = board.needed_big;
     }
     $("board-sub").textContent = `Based on ${result.mornings} days: ${result.live} live, ${result.mornings - result.live} simulated. ${dayText(result.from)} to ${dayText(result.to)}.`;
@@ -606,30 +583,26 @@ function startForecast(live, test, board, entries, temperature, why) {
       : `${leader} is clearly ahead.`;
   }
   function pick() {
-    const kind = $("horizon").value, models = ranking(kind), top = topModel(kind);
     model = models.includes(chosen) ? chosen : top;
     $("model").replaceChildren(...models.map((m, i) => new Option(models.length > 1 ? `${i + 1}. ${MODELS[m][0]}` : MODELS[m][0], m, false, m === model)));
     $("model").disabled = models.length === 1;
     $("leaderboard").hidden = models.length === 1;
     $("score").hidden = models.length > 1;
     if (models.length > 1) drawBoard();
-    const data = { ...live[kind], origins: originsOf(kind, model) }, last = data.origins.length - 1;
+    const data = { ...live.daily, origins: originsOf(model) }, last = data.origins.length - 1;
     slider.max = last;
     const near = shown === null ? last : data.origins.findLastIndex(o => o.made.slice(0, 10) <= shown.slice(0, 10));
     slider.value = Math.max(0, near);
-    $("forecast-title").textContent = `Load by ${names[kind]}, forecast by ${MODELS[model][0]}`;
-    $("forecast-sub").textContent = (kind === "hourly" ? "Megawatts (MW), Swiss time." : `Gigawatt-hours (GWh) per ${names[kind]}.`) + " The axis does not start at zero.";
-    const s = data.score || test[kind];
-    const rival = kind === "weekly" ? "using the same week last year" : "repeating last week";
+    $("forecast-title").textContent = `Load by day, forecast by ${MODELS[model][0]}`;
+    const s = data.score || test.daily;
     $("score").textContent = (data.score
-      ? `All ${fmt(s.checked)} forecast values checked in the last ${kind === "weekly" ? "12 months" : "90 days"}: `
+      ? `All ${fmt(s.checked)} forecast values checked in the last 90 days: `
       : "Test over the past 12 months: ")
-      + `off by ${s.error.toFixed(1)}% on average (${s.baseline_error.toFixed(1)}% when ${rival}), ${s.inside}% inside the 80% range.`;
+      + `off by ${s.error.toFixed(1)}% on average (${s.baseline_error.toFixed(1)}% when repeating last week), ${s.inside}% inside the 80% range.`;
     move();
   }
   $("status").hidden = true;
   $("content").hidden = false;
-  $("horizon").addEventListener("change", pick);
   $("model").addEventListener("change", () => { chosen = $("model").value; pick(); });
   slider.addEventListener("input", move);
   $("origin-latest").addEventListener("click", () => { slider.value = slider.max; move(); });
