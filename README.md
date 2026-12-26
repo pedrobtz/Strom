@@ -58,7 +58,10 @@ same data, and adds every entry to the append-only log `data/competition-YYYY.cs
 A model that misses its turn misses that day. The ranking covers the last 90 days.
 
 Both LightGBM models know bridge days: a single working day between a public holiday and a
-weekend. The benchmark below was run without that.
+weekend. Their 80% ranges are also made about 30% wider (`WIDER` in `scripts/competition.py`),
+because the original ones held only about 70% of the values. The middle forecast is not
+affected, and the averages use the original ranges. The benchmark below was run without
+bridge days and wider ranges.
 
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
