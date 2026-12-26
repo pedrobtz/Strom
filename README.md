@@ -113,6 +113,13 @@ the daily benchmark is the selection step. It is a snapshot: `Rscript modelling/
 `python modelling/cantons.py` does the same for the canton map (`modelling/cantons.json`: population and
 jobs from the Federal Statistical Office, borders from swisstopo; needs Node).
 
+## Energy page
+
+[Energy in Switzerland](https://pedrobtz.github.io/Strom/energy/) shows where the electricity comes from,
+when the country imports, and who uses it, by sector. The forecasts do not use this data.
+`python energy/prepare.py` downloads the yearly and monthly statistics of the Swiss Federal Office of
+Energy, checks that they add up and writes `energy/data.json`. It is not part of the scheduled action.
+
 ## Run locally
 
 ```bash
