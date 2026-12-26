@@ -59,6 +59,14 @@ jobs:
           Rscript -e 'install.packages("lightgbm", repos = sprintf(
           "https://packagemanager.posit.co/cran/__linux__/%s/2026-12-22", system("lsb_release -cs", intern = TRUE)))'
           -e 'library(lightgbm); library(mgcv)'
+      # Once a month. If it fails, the networks of last month stay in use.
+      - name: Train the Transformer when it is due
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python scripts/transformer.py
+      - name: Test the monthly training
+        if: github.event_name == 'pull_request'
+        run: python scripts/transformer.py --test
       - name: Enter the competition and rank the models
         if: ${{ !cancelled() }}
         run: python scripts/competition.py

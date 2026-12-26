@@ -52,8 +52,8 @@ are never scored as live, and saved forecasts replace them day by day. `data/bac
 
 The page opens on the top-ranked model and lists the ranking below the chart. It compares
 Chronos with a GAM and LightGBM (both in R), the average of the three, LightGBM with
-temperature, Chronos with temperature, a GAM with temperature, an average of these, and
-"same as last week", for the hourly and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
+temperature, Chronos with temperature, a GAM with temperature, a small Transformer with
+temperature (daily only), an average of these, and "same as last week", for the hourly and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
 same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
 A model that misses its turn misses that day. The ranking covers the last 90 days.
 
@@ -66,6 +66,11 @@ bridge days and wider ranges.
 The GAM with temperature also keeps adjusting: with every new day, a Kalman filter updates how
 much each of its effects counts. It is part of the average with temperature for hourly load
 only, where tests showed a gain.
+
+The Transformer (`scripts/transformer.py`) is a small neural network trained only on Swiss
+load, the mean of three. The nightly action trains it further once a month, on the newest
+data, and keeps the trained networks in `data/transformer/`. It is part of the average with
+temperature for daily load only. Hourly it was not good enough.
 
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
