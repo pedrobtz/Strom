@@ -52,8 +52,8 @@ are never scored as live, and saved forecasts replace them day by day. `data/bac
 
 The page opens on the top-ranked model and lists the ranking below the chart. It compares
 Chronos with a GAM and LightGBM (both in R), the average of the three, LightGBM with
-temperature, the average of that and Chronos, and "same as last week", for the hourly and
-daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
+temperature, Chronos with temperature, the average of those two, and "same as last week",
+for the hourly and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
 same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
 A model that misses its turn misses that day. The ranking covers the last 90 days.
 
