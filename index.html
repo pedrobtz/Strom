@@ -517,7 +517,8 @@ const MODELS = {
   average: ["Average of the three", "Mean of Chronos, GAM and LightGBM"],
   lightgbm_temperature: ["LightGBM + temperature", "LightGBM that also sees the temperature forecast"],
   chronos_temperature: ["Chronos + temperature", "Chronos that also sees the temperature forecast"],
-  average_temperature: ["Average with temperature", "Mean of the two models with temperature"],
+  gam_temperature: ["GAM + temperature", "GAM that sees the temperature forecast and adjusts every day"],
+  average_temperature: ["Average with temperature", "Mean of Chronos and LightGBM, hourly also GAM"],
   naive: ["Same as last week", "The bar to beat"],
 };
 const dayText = key => new Date(stamp(key)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
