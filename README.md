@@ -110,6 +110,8 @@ whole project for learners, with charts to play with: data, quality checks, expl
 selection, diagnosis and monitoring. The steps follow [dazflow](https://github.com/pedrobtz/py-dazflow),
 the daily benchmark is the selection step. It is a snapshot: `Rscript modelling/prepare.R` computes
 `modelling/data.json` again (about 2 minutes; `--quick` uses two test points only).
+`python modelling/cantons.py` does the same for the canton map (`modelling/cantons.json`: population and
+jobs from the Federal Statistical Office, borders from swisstopo; needs Node).
 
 ## Run locally
 

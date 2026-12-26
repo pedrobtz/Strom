@@ -43,6 +43,7 @@
         <tr><td>Hourly load, MW</td><td><a href="https://www.energy-charts.info/">energy-charts.info</a></td><td>What we forecast, added up to days</td><td>Up to some hours ago, sometimes days</td></tr>
         <tr><td>Daily consumption, GWh</td><td><a href="https://energiedashboard.admin.ch/">Federal energy dashboard</a></td><td>Checks and repairs the first</td><td>Up to about yesterday, later revised</td></tr>
         <tr><td>Temperature, °C</td><td><a href="https://open-meteo.com/">Open-Meteo</a>, eight cities</td><td>Explains consumption</td><td>Only as a weather forecast, 7 days ahead</td></tr>
+        <tr><td>Consumption by canton, GWh</td><td><a href="https://www.swissgrid.ch/en/home/operation/grid-data/generation.html">Swissgrid</a></td><td>Only to explore</td><td>No, about a month late</td></tr>
         <tr><td>Calendar</td><td>Computed</td><td>Explains consumption</td><td>Always</td></tr>
       </tbody>
     </table></div>
@@ -131,6 +132,24 @@
       <p id="trend-result"></p>
     </div>
     <p>Be careful with this one. The gap between our hourly source and the official figures changes from year to year, so part of these ups and downs is the measurement and not the country. For a 14-day forecast that matters little, for a statement about the trend it matters a lot.</p>
+
+    <h3>The cantons</h3>
+    <p>So far we looked at the whole country. Where is the electricity used, and does it follow people or industry? Swissgrid publishes some small cantons only together with a neighbour, so the map has 18 areas.</p>
+    <div class="card" id="cantons">
+      <div class="filter"><label>Colour by <select id="map-measure"></select></label></div>
+      <div class="legend muted" id="map-legend"></div>
+      <div id="canton-map"></div>
+      <p class="muted" id="map-hint">Click an area, or choose one: <select id="map-area" aria-label="Area"></select></p>
+      <p id="map-result" aria-live="polite"></p>
+      <h3 class="gap" id="history-title"></h3>
+      <div class="plot small" id="history-plot"></div>
+      <h3 class="gap">Does it explain consumption per resident?</h3>
+      <div class="filter"><label>Compare with <select id="relation-measure"></select></label></div>
+      <div class="plot" id="relation-plot"></div>
+      <p id="relation-result" aria-live="polite"></p>
+    </div>
+    <div id="canton-lesson"></div>
+    <p>Our forecast is for the whole country and does not use this data, because it arrives about a month late. The map is here for another reason: it shows that you should ask how a number was made before you explain it.</p>
 
     <h3>The weather and the holidays</h3>
     <div class="card">
@@ -292,7 +311,7 @@
 
   <footer class="muted">
     <p id="snapshot"></p>
-    <p>Data: <a href="https://www.energy-charts.info/">energy-charts.info</a> (CC BY 4.0), Swiss Federal Office of Energy, <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Code: <a href="https://github.com/pedrobtz/Strom/tree/main/modelling">GitHub</a>.</p>
+    <p>Data: <a href="https://www.energy-charts.info/">energy-charts.info</a> (CC BY 4.0), Swiss Federal Office of Energy, <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0), Swissgrid, Swiss Federal Statistical Office (population, jobs), © swisstopo (borders). Code: <a href="https://github.com/pedrobtz/Strom/tree/main/modelling">GitHub</a>.</p>
   </footer>
 </main>
 <script src="page.js"></script>

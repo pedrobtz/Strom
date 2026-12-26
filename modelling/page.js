@@ -326,6 +326,97 @@ function explore(D) {
   check("check-explore", right, "Cold and heat raise consumption. Weekends, holidays and bridge days lower it. An effect in the wrong direction would be a sign of a mistake in the data or the model.");
 }
 
+/* ---- the cantons ---- */
+const CANTON = { ZH: "Zurich", BE: "Bern", LU: "Lucerne", UR: "Uri", SZ: "Schwyz", OW: "Obwalden", NW: "Nidwalden", GL: "Glarus", ZG: "Zug", FR: "Fribourg", SO: "Solothurn", BS: "Basel-Stadt", BL: "Basel-Landschaft", SH: "Schaffhausen", AR: "Appenzell Ausserrhoden", AI: "Appenzell Innerrhoden", SG: "St. Gallen", GR: "Graubünden", AG: "Aargau", TG: "Thurgau", TI: "Ticino", VD: "Vaud", VS: "Valais", NE: "Neuchâtel", GE: "Geneva", JU: "Jura" };
+/* Correlation of two lists */
+const link = (a, b) => { const p = mean(a), q = mean(b); return sum(a.map((v, i) => (v - p) * (b[i] - q))) / Math.sqrt(sum(a.map(v => (v - p) ** 2)) * sum(b.map(v => (v - q) ** 2))); };
+function cantons(C) {
+  const areas = C.areas.map(a => {
+    const names = a.id.split("+").map(c => CANTON[c]);
+    return { ...a, name: names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0], per: a.gwh * 1e6 / a.residents, density: a.residents / a.km2, factory: 100 * a.industry / a.residents, hungry: 100 * a.heavy / a.residents, daily: a.gwh / 365, change: 100 * (a.gwh / 365 / a.before - 1) };
+  });
+  const find = id => areas.find(a => a.id === id), all = areas.map(a => a.per);
+  const total = { residents: sum(areas.map(a => a.residents)), gwh: sum(areas.map(a => a.gwh)) };
+  /* limits: where one colour ends and the next begins */
+  const M = {
+    per: { name: "Consumption per resident", unit: "kWh a year", limits: [5000, 6000, 7000, 10000], digits: 0 },
+    daily: { name: "Total consumption", unit: "GWh a day", limits: [3, 6, 10, 20], digits: 1 },
+    density: { name: "Population density", unit: "residents per km²", limits: [100, 200, 300, 500], digits: 0 },
+    factory: { name: "Jobs in industry", unit: "per 100 residents", limits: [5, 7, 8, 10], digits: 1 },
+    hungry: { name: "Jobs in energy-intensive industry", unit: "per 100 residents", limits: [0.4, 0.6, 0.8, 1], digits: 2 },
+    change: { name: `Change in consumption, 2015 to ${C.year}`, unit: "%", limits: [-10, -4, 4, 10], digits: 0, colors: ["#d4581a", "#f6b795", "#e8e8e5", "#a9cbf3", "#1c65b8"] },
+  };
+  const BLUES = ["#dceafb", "#a9cbf3", "#6ba4e8", "#2f77cc", "#134a8a"];
+  const show = (k, v) => k === "change" ? signed(v) + "%" : `${fmt(v, M[k].digits)} ${M[k].unit}`;
+  const color = (k, v) => (M[k].colors ?? BLUES)[M[k].limits.filter(l => v >= l).length];
+  options($("map-measure"), Object.entries(M).map(([k, m]) => [k, m.name]));
+  options($("map-area"), [...areas].sort((a, b) => a.name.localeCompare(b.name)).map(a => [a.id, a.name]), "GL");
+  options($("relation-measure"), ["density", "factory", "hungry"].map(k => [k, M[k].name.toLowerCase()]));
+
+  const svg = svgEl("svg", { viewBox: `-4 -4 ${C.size[0] + 8} ${C.size[1] + 8}`, role: "group", "aria-label": "Map of Switzerland with 18 areas" }, $("canton-map"));
+  const tip = htmlEl("div", "tip", $("canton-map")); tip.hidden = true;
+  const shapes = Object.fromEntries(areas.map(a => [a.id, svgEl("path", { d: a.path, tabindex: 0, role: "button", "fill-rule": "evenodd" }, svg)]));
+  const choose = id => { $("map-area").value = id; $("map-area").dispatchEvent(new Event("input")); };
+  areas.forEach(a => {
+    const p = shapes[a.id];
+    p.addEventListener("click", () => choose(a.id));
+    p.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(a.id); } });
+    p.addEventListener("pointermove", e => {
+      const box = $("canton-map").getBoundingClientRect();
+      showTip({ tip, w: box.width }, e.clientX - box.left, a.name, [[show($("map-measure").value, a[$("map-measure").value]), ""]]);
+      tip.style.top = Math.max(0, e.clientY - box.top - 64) + "px";
+    });
+    p.addEventListener("pointerleave", () => { tip.hidden = true; });
+  });
+  live([$("map-measure"), $("map-area")], () => {
+    const k = $("map-measure").value, m = M[k], chosen = find($("map-area").value), L = m.limits, unit = v => fmt(v, v % 1 ? 1 : 0).replace("-", "−");
+    $("map-legend").replaceChildren(...range(5).map(i => {
+      const s = htmlEl("span"), key = htmlEl("i", "key fill", s);
+      key.style.background = (m.colors ?? BLUES)[i];
+      s.append(i === 0 ? `below ${unit(L[0])}` : i === 4 ? `${unit(L[3])} or more` : `${unit(L[i - 1])} to ${unit(L[i])}`);
+      return s;
+    }), htmlEl("span", "", null, m.unit));
+    areas.forEach(a => {
+      shapes[a.id].setAttribute("fill", color(k, a[k]));
+      shapes[a.id].setAttribute("aria-label", `${a.name}: ${show(k, a[k])}`);
+      shapes[a.id].classList.toggle("chosen", a === chosen);
+    });
+    svg.append(shapes[chosen.id]); /* its outline on top */
+    const place = [...areas].sort((a, b) => b[k] - a[k]).indexOf(chosen) + 1;
+    $("map-result").replaceChildren(htmlEl("strong", "", null, `${chosen.name}: ${show(k, chosen[k])}. `), `Place ${place} of 18. ${fmt(chosen.residents)} residents use ${fmt(chosen.gwh)} GWh a year, ${fmt(100 * chosen.gwh / total.gwh, 1)}% of the country with ${fmt(100 * chosen.residents / total.residents, 1)}% of its people.`);
+    $("history-title").textContent = `${chosen.name}, GWh per day by month`;
+    const start = Number(C.first_month.slice(0, 4)), v = chosen.months, years = range(12).filter(i => i * 12 < v.length && ($("history-plot").clientWidth > 500 || i % 3 === 0));
+    const f = chart($("history-plot"), `Consumption of ${chosen.name} by month`, [0, v.length], [0, Math.max(...v)], { ticks: 4, xTicks: years.map(i => [i * 12 + 6, start + i]) });
+    steps(f, v.map((y, i) => [i, y]), "var(--series)");
+    hover(f, 0, v.length, i => [date(Date.UTC(start, i, 1), { month: "long", year: "numeric" }), [[fmt(v[i], 1) + " GWh", "per day"]]]);
+  });
+  const TOP = 14000;
+  live([$("relation-measure"), $("map-area")], () => {
+    const k = $("relation-measure").value, log = k === "density", at = a => log ? Math.log10(a[k]) : a[k], x = areas.map(at), chosen = $("map-area").value;
+    const ends = log ? [Math.log10(20), 3.02] : [0, Math.max(...x) * 1.06];
+    const f = chart($("relation-plot"), `Consumption per resident against ${M[k].name.toLowerCase()}`, ends, [2000, TOP], { exact: true, left: 52, bottom: 40, xTicks: log ? [30, 100, 300, 1000].map(v => [Math.log10(v), fmt(v)]) : range(6).map(i => i * (k === "hungry" ? .5 : 4)).filter(v => v < ends[1]).map(v => [v, v]) });
+    svgEl("text", { x: f.right, y: f.h - 4, "text-anchor": "end" }, f.svg, `${M[k].name}, ${M[k].unit}`);
+    svgEl("text", { x: f.left, y: 10 }, f.svg, "kWh per resident");
+    areas.forEach((a, i) => {
+      const out = a.per > TOP, cx = f.x(x[i]), cy = out ? f.top + 12 : f.y(a.per), mine = a.id === chosen;
+      const c = svgEl("circle", { cx, cy, r: 4 + 14 * Math.sqrt(a.residents / total.residents), fill: mine ? "var(--forecast)" : "var(--series)", "fill-opacity": .75, stroke: "#fff" }, f.svg);
+      if (mine || out || a.per > 10000 || a.per < 4000) svgEl("text", { x: cx + (cx > f.w - 130 ? -14 : 14), y: cy + 4, "text-anchor": cx > f.w - 130 ? "end" : "start" }, f.svg, out ? `${a.name}: ${fmt(a.per)} ↑` : a.name.split(/,| and /)[0] + (a.id.includes("+") ? " +" : ""));
+      c.addEventListener("click", () => choose(a.id));
+      c.addEventListener("pointerenter", () => showTip(f, cx, a.name, [[fmt(a.per), "kWh per resident"], [show(k, a[k]), ""]]));
+      c.addEventListener("pointerleave", () => { f.tip.hidden = true; });
+    });
+    /* The two areas with big pumped storage plants would decide the result alone. */
+    const rest = areas.filter(a => !["GL", "VS"].includes(a.id)), without = rest.filter(a => a.id !== "NE"), r = link(rest.map(at), rest.map(a => a.per));
+    $("relation-result").textContent = `Without Glarus and Valais, the link is ${fmt(r, 2).replace("-", "−")} (−1 or 1 is perfect, 0 is none): ${Math.abs(r) < .3 ? "practically none" : Math.abs(r) < .6 ? "moderate" : "strong"}. ${r < -.3 && k === "density" ? "Where people live closer together, each of them uses less." : ""}${k === "factory" ? `More industry, but less consumption? That comes mostly from one area: Neuchâtel has by far the most jobs in industry, about half of them make watches, which needs little power, and its consumption looks too low anyway. Without it, the link is only ${fmt(link(without.map(at), without.map(a => a.per)), 2).replace("-", "−")}.` : ""}${k === "hungry" ? "Jobs are a poor measure here: a modern paper mill or steelworks needs a lot of power, but few people." : ""} The size of a dot shows the number of residents.`;
+  });
+  const [gl, vs, so, bj, ne] = ["GL", "VS", "SO", "BE+JU", "NE"].map(find), year = (a, y) => mean(a.months.slice((y - Number(C.first_month.slice(0, 4))) * 12).slice(0, 12));
+  [
+    `Total consumption mostly shows where people live. That is why maps of totals are rarely interesting: divide by something first. Per resident, the country uses ${fmt(total.gwh * 1e6 / total.residents)} kWh a year, for everything: homes, offices, factories and trains.`,
+    `Then look at what stands out, and be suspicious. In Glarus each resident seems to use ${fmt(gl.per)} kWh. The likely reason is not the people but a large pumped storage plant, Limmern, which uses power to pump water uphill. But look at the dates: it started in steps in 2016 and 2017, and the numbers jump only in autumn 2018. So something is still missing in this explanation. Valais rises in 2022, the year when another such plant, Nant de Drance, opened. Solothurn falls from ${fmt(year(so, 2021), 1)} to ${fmt(year(so, 2022), 1)} GWh a day exactly at New Year 2022, while Bern and Jura rise from ${fmt(year(bj, 2021), 1)} to ${fmt(year(bj, 2022), 1)}. That looks like a change in how the grid is divided up, not like people saving power. And ${fmt(ne.per)} kWh in Neuchâtel is so low that part of its consumption may be counted elsewhere.`,
+    "These are our best guesses. We have not found a source that confirms them. In a real project, this is the moment to call the people who make the data.",
+  ].forEach(t => htmlEl("p", "", $("canton-lesson"), t));
+}
+
 /* ---- 4: build ---- */
 function build(D) {
   const boxes = [...$("build-parts").querySelectorAll("input")], names = ["day of the week", "season", "holidays", "temperature", "recent errors"];
@@ -525,9 +616,11 @@ async function code() {
 
 async function start() {
   try {
-    const answer = await fetch("data.json");
-    if (!answer.ok) throw new Error(answer.status);
-    const D = await answer.json();
+    const [D, C] = await Promise.all(["data.json", "cantons.json"].map(async file => {
+      const answer = await fetch(file);
+      if (!answer.ok) throw new Error(`${file}: ${answer.status}`);
+      return answer.json();
+    }));
     const first = Date.parse(D.days.first);
     D.bridge = new Set(D.days.bridge); D.yearend = new Set(D.days.yearend);
     D.originDay = D.origins.day.map(d => Math.round((Date.parse(d) - first) / DAY));
@@ -535,7 +628,7 @@ async function start() {
     D.rows = Object.fromEntries(Object.keys(NAMES).map(m => [m, rowsOf(D, D.forecasts[m], range(D.origins.day.length))]));
     D.summaries = Object.fromEntries(Object.keys(YEARS).map(y => [y, Object.fromEntries(Object.keys(NAMES).map(m => [m, summary(D.rows[m].filter(r => D.origins.period[r.o] === y))]))]));
     $("status").hidden = true;
-    clean(D); patterns(D); explore(D); build(D); explainScore(); select(D); diagnose(D); finish(D);
+    clean(D); patterns(D); cantons(C); explore(D); build(D); explainScore(); select(D); diagnose(D); finish(D);
     let width = innerWidth, wait;
     addEventListener("resize", () => { if (innerWidth === width) return; width = innerWidth; clearTimeout(wait); wait = setTimeout(() => redraws.forEach(d => d()), 100); });
     if (location.hash) document.querySelector(location.hash)?.scrollIntoView();

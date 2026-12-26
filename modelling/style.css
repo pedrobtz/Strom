@@ -26,7 +26,8 @@ li { margin-bottom: 6px; }
 .card > p { margin: 12px 0 0; }
 .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 12px; }
 .card > .filter:first-child { margin-top: 0; }
-.filter label { display: inline-flex; align-items: center; gap: 8px; }
+.filter label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.filter select { min-width: 0; }
 select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 6px 10px; max-width: 100%; }
 fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
@@ -60,6 +61,13 @@ fieldset input { accent-color: var(--series); margin: 0; }
 .plot svg:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
 .tip { position: absolute; top: 0; left: 0; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; font-size: .8125rem; line-height: 1.45; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
 .tip div { display: flex; align-items: center; gap: 7px; }
+#canton-map { margin-top: 12px; position: relative; }
+#canton-map svg { display: block; width: 100%; height: auto; }
+#canton-map path { stroke: #fff; stroke-width: 3; cursor: pointer; }
+#canton-map path.chosen { stroke: var(--ink); stroke-width: 5; }
+#canton-map path:focus-visible { outline: none; stroke: var(--ink); stroke-width: 7; }
+.key.fill { height: 12px; border-radius: 2px; }
+#relation-plot circle { cursor: pointer; }
 .scroll-x { overflow-x: auto; margin: 0 0 14px; }
 .card .scroll-x { margin: 12px 0 0; }
 table { border-collapse: collapse; width: 100%; font-size: .9375rem; font-variant-numeric: tabular-nums; }
