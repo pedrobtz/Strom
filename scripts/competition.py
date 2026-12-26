@@ -33,14 +33,21 @@ ROOT = DATA.parent
 KINDS = ["hourly", "daily"]
 # Raise a version when a model changes, and those of its averages: it then starts a new
 # record. Run --replay after that, to simulate its past days again.
-# Version 2: LightGBM knows bridge days.
+# LightGBM: 2 knows bridge days, 3 has a wider range.
 VERSIONS = {
-    "chronos": 1, "gam": 1, "lightgbm": 2, "average": 2, "naive": 1,
-    "lightgbm_temperature": 2, "average_temperature": 2,
+    "chronos": 1, "gam": 1, "lightgbm": 3, "average": 2, "naive": 1,
+    "lightgbm_temperature": 3, "average_temperature": 2,
 }
 AVERAGES = {
     "average": ["chronos", "gam", "lightgbm"],
     "average_temperature": ["chronos", "lightgbm_temperature"],
+}
+# LightGBM's own 80% range held only about 70% of the values. Both sides are made this much
+# wider, which gave 80% on two years of forecasts before 20 September 2026. The averages use
+# the original ranges: theirs are close to 80% already.
+WIDER = {
+    ("hourly", "lightgbm"): 1.30, ("hourly", "lightgbm_temperature"): 1.30,
+    ("daily", "lightgbm"): 1.29, ("daily", "lightgbm_temperature"): 1.36,
 }
 R_MODELS = [m for m in VERSIONS if m != "chronos" and m not in AVERAGES]
 SAME_RUN = pd.Timedelta(minutes=30)
@@ -82,6 +89,13 @@ def temperature_rows(kind, made, ahead, started):
     # The hour of `made` was measured; its day was only partly over.
     ahead = ahead.iloc[started if kind == "hourly" else max(started - 1, 0) :].dropna()
     return [[made.strftime("%Y-%m-%dT%H:%MZ"), kind, label(kind, t), round(v, 1)] for t, v in ahead.items()]
+
+
+def widen(rows, back=False):
+    """Make the ranges of the LightGBM models wider, or undo that."""
+    factor = pd.Series([WIDER.get(pair, 1) for pair in zip(rows["kind"], rows["model"])], index=rows.index, dtype=float)
+    factor = 1 / factor if back else factor
+    return rows.assign(**{b: rows["p50"] + factor * (rows[b] - rows["p50"]) for b in ("p10", "p90")})
 
 
 def run_r(series, turns, processes, models=R_MODELS, keep=True):
@@ -139,6 +153,7 @@ def run_r(series, turns, processes, models=R_MODELS, keep=True):
         save_why(pd.concat(why, ignore_index=True).merge(out[["job", "model", "h", "p50"]]), turns, targets)
     out["kind"] = [turns[j][0] for j in out["job"]]
     out["made"] = [turns[j][1].strftime("%Y-%m-%dT%H:%MZ") for j in out["job"]]
+    out = widen(out)
     started = out["started"].astype(bool)
     return out[~started], out[started]
 
@@ -198,9 +213,9 @@ def complete(entries, live):
     chronos = live[live["kind"].isin(KINDS)].assign(model="chronos")
     both = pd.concat([entries, chronos])[["made", "kind", "model", "target", *BANDS]]
     both[BANDS] = both[BANDS].astype(float)
-    means = []
+    means, original = [], widen(both, back=True)
     for name, members in AVERAGES.items():
-        group = both[both["model"].isin(members)].groupby(["made", "kind", "target"])
+        group = original[original["model"].isin(members)].groupby(["made", "kind", "target"])
         means.append(group[BANDS].mean()[group.size() == len(members)].reset_index().assign(model=name))
     both = pd.concat([both, *means], ignore_index=True)
     both["version"] = both["model"].map(VERSIONS)

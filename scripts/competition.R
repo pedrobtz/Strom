@@ -1,7 +1,8 @@
 # The R entrants of the live competition, called by competition.py.
 # Usage: Rscript scripts/competition.R <folder with jobs> <part> <number of parts>
 #
-# Settings are frozen: the ones chosen in the benchmark. LightGBM also knows bridge days. To change a model, also raise
+# Settings are frozen: the ones chosen in the benchmark. LightGBM also knows bridge days, and
+# competition.py makes its range wider. To change a model, also raise
 # its version in competition.py, so that it starts a new record.
 
 source("benchmark/models.R")
