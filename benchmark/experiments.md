@@ -11,7 +11,8 @@ How to read it:
   the 80% range; the ideal is 80%.
 - Unless noted, tests use the benchmark's starting points: 88 daily forecasts (14 days ahead)
   and 102 hourly ones (3 days ahead) over two years, with only what was known at the time.
-- "Current average" is the mean of Chronos and LightGBM + temperature.
+- "Current average" is the mean of the plain Chronos and LightGBM + temperature, as it was
+  until 26 December 2026.
 - PR numbers link to the details. Tests without one were run by hand and their scripts were
   not kept.
 
@@ -23,6 +24,7 @@ How to read it:
 | GAM and LightGBM | Level with Chronos in the [benchmark](https://pedrobtz.github.io/Strom/benchmark/); all three beat last week by 18-26% | 2026-12-25, [#6](https://github.com/pedrobtz/Strom/pull/6), [#7](https://github.com/pedrobtz/Strom/pull/7) |
 | Temperature in LightGBM | -4 to -5%. Daily, days 1-7: -9 to -11%. No gain on days 8-14, where only the seasonal normal is known | 2026-12-25, [#9](https://github.com/pedrobtz/Strom/pull/9) |
 | Plain average of Chronos and LightGBM + temperature | -5% daily and -7% hourly against LightGBM + temperature; -6% and -7% against Chronos | 2026-12-25, [#9](https://github.com/pedrobtz/Strom/pull/9) |
+| Temperature given to Chronos-2 | Chronos -4.5% daily and -4.2% hourly. In the average with LightGBM + temperature, instead of the plain Chronos: -1.7% daily and -2.5% hourly, better in both years. No help on holidays | 2026-12-26 |
 | Official daily totals where ours are missing or faulty | Fixed 5 and 13 December 2026 and filled missing days | 2026-12-25, [#14](https://github.com/pedrobtz/Strom/pull/14) |
 | Bridge days in LightGBM | -24% daily and -22% hourly on the 8 bridge days since 2023, no change on other days. Small sample | 2026-12-26, [#23](https://github.com/pedrobtz/Strom/pull/23) |
 | LightGBM ranges about 30% wider, fixed factor | Range from about 70% to 76-82%, score the same or slightly better | 2026-12-26, [#24](https://github.com/pedrobtz/Strom/pull/24) |
@@ -31,7 +33,6 @@ How to read it:
 
 | Idea | Result | Tested |
 | --- | --- | --- |
-| Temperature given to Chronos-2 | Chronos -4.5% daily and -4.2% hourly. The current average with this Chronos: -1.7% daily and -2.5% hourly, better in both years. No help on holidays | 2026-12-26 |
 | Temperature and calendar (holidays, bridge days, year end) given to Chronos-2 | Chronos -3.5% daily and -6.4% hourly. The current average with it: -0.8% daily (could be chance) and -3.7% hourly, but most of that came from the first year (-7.3%, then -1.3%) | 2026-12-26 |
 
 ## Tried and left out
