@@ -26,6 +26,7 @@ How to read it:
 | Temperature in LightGBM | -4 to -5%. Daily, days 1-7: -9 to -11%. No gain on days 8-14, where only the seasonal normal is known | 2026-12-25, [#9](https://github.com/pedrobtz/Strom/pull/9) |
 | Plain average of Chronos and LightGBM + temperature | -5% daily and -7% hourly against LightGBM + temperature; -6% and -7% against Chronos | 2026-12-25, [#9](https://github.com/pedrobtz/Strom/pull/9) |
 | Temperature given to Chronos-2 | Chronos -4.5% daily and -4.2% hourly. In the average with LightGBM + temperature, instead of the plain Chronos: -1.7% daily and -2.5% hourly, better in both years. No help on holidays | 2026-12-26 |
+| GAM with temperature that keeps adjusting, in the average for hourly only: one GAM per hour of the day (one in all for daily), then a Kalman filter on its effects | Hourly: +6% against the new average, where the live GAM is at +15%. Added to the new average: -2.5% (-1.4%, then -3.2%), range 78 to 82%. Daily: +10% alone, -1.2% added, could be chance. The gain comes from the adjusting, not from temperature | 2026-12-26 |
 | Official daily totals where ours are missing or faulty | Fixed 5 and 13 December 2026 and filled missing days | 2026-12-25, [#14](https://github.com/pedrobtz/Strom/pull/14) |
 | Bridge days in LightGBM | -24% daily and -22% hourly on the 8 bridge days since 2023, no change on other days. Small sample | 2026-12-26, [#23](https://github.com/pedrobtz/Strom/pull/23) |
 | LightGBM ranges about 30% wider, fixed factor | Range from about 70% to 76-82%, score the same or slightly better | 2026-12-26, [#24](https://github.com/pedrobtz/Strom/pull/24) |
@@ -34,7 +35,6 @@ How to read it:
 
 | Idea | Result | Tested |
 | --- | --- | --- |
-| GAM with temperature that keeps adjusting: one GAM per hour of the day (one in all for daily), then a Kalman filter on its effects | Hourly: +6% against the new average, where the live GAM is at +15%. Added to the new average: -2.5% (-1.4%, then -3.2%), range 78 to 82%. Daily: +10% alone, -1.2% added, could be chance. The gain comes from the adjusting, not from temperature | 2026-12-26 |
 | Our own small Transformer (encoder-decoder, 64 wide, 2+2 layers), retrained monthly, mean of 3 runs | Daily: +2% against the new average, and -3.8% when added to it (-2.5%, then -5.0%). Hourly: +11% alone, -1.1% added, could be chance, and its range is too narrow (72%). A wider network was no better, and longer training was worse. Single runs differ, so several are needed | 2026-12-26 |
 | Temperature and calendar (holidays, bridge days, year end) given to Chronos-2 | Chronos -3.5% daily and -6.4% hourly. The current average with it: -0.8% daily (could be chance) and -3.7% hourly, but most of that came from the first year (-7.3%, then -1.3%) | 2026-12-26 |
 

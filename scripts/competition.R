@@ -19,6 +19,8 @@ REASONS <- c("season", "calendar", "recent", "temperature")
 
 # The same model with three temperature columns added.
 entrants$lightgbm_temperature <- entrants$lightgbm
+# `slow`: how much past temperature is averaged, because buildings react slowly.
+entrants$gam_temperature <- list(hourly = list(window = 4 * 8760, slow = 48), daily = list(window = 8 * 365, slow = 3))
 
 args <- commandArgs(trailingOnly = TRUE)
 folder <- args[1]
@@ -30,6 +32,8 @@ for (kind in unique(jobs$kind)) {
   d$time <- if (kind == "hourly") as.POSIXct(d$time, format = "%Y-%m-%dT%H:%MZ", tz = "UTC") else as.Date(d$time)
   series[[kind]] <- d
 }
+
+celsius <- \(job) read.csv(file.path(folder, paste0("temperature-", job, ".csv")))$celsius
 
 rows <- list()
 why <- list()
@@ -43,8 +47,9 @@ for (i in seq_len(nrow(jobs))) {
       p <- if (model == "lightgbm") {
         fit_lightgbm(known, job$steps, setting, bridge = TRUE)
       } else if (model == "lightgbm_temperature") {
-        temperature <- read.csv(file.path(folder, paste0("temperature-", job$job, ".csv")))$celsius
-        fit_lightgbm(known, job$steps, setting, temperature, bridge = TRUE)
+        fit_lightgbm(known, job$steps, setting, celsius(job$job), bridge = TRUE)
+      } else if (model == "gam_temperature") {
+        fit_gam_temperature(known, job$steps, setting, celsius(job$job))
       } else {
         fitters[[model]](known, job$steps, setting)
       }

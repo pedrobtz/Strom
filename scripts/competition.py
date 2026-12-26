@@ -34,15 +34,18 @@ KINDS = ["hourly", "daily"]
 # Raise a version when a model changes, and those of its averages: it then starts a new
 # record. Run --replay after that, to simulate its past days again.
 # LightGBM: 2 knows bridge days, 3 has a wider range. Average with temperature: 3 has the
-# Chronos that sees temperature.
+# Chronos that sees temperature, 4 also has the GAM with temperature for hourly.
 VERSIONS = {
     "chronos": 1, "gam": 1, "lightgbm": 3, "average": 2, "naive": 1,
-    "lightgbm_temperature": 3, "average_temperature": 3, "chronos_temperature": 1,
+    "lightgbm_temperature": 3, "average_temperature": 4, "chronos_temperature": 1,
+    "gam_temperature": 1,
 }
 AVERAGES = {
     "average": ["chronos", "gam", "lightgbm"],
-    "average_temperature": ["chronos_temperature", "lightgbm_temperature"],
+    "average_temperature": ["chronos_temperature", "lightgbm_temperature", "gam_temperature"],
 }
+# In the two-year test this one made the hourly average better, but not clearly the daily one.
+LEFT_OUT = {("daily", "average_temperature"): ["gam_temperature"]}
 # LightGBM's own 80% range held only about 70% of the values. Both sides are made this much
 # wider, which gave 80% on two years of forecasts before 20 September 2026. The averages use
 # the original ranges: theirs are close to 80% already.
@@ -52,7 +55,7 @@ WIDER = {
 }
 # All that run here. The plain Chronos is the live model: forecast.py runs it.
 ENTRANTS = [m for m in VERSIONS if m != "chronos" and m not in AVERAGES]
-WITH_TEMPERATURE = ["lightgbm_temperature", "chronos_temperature"]
+WITH_TEMPERATURE = ["lightgbm_temperature", "chronos_temperature", "gam_temperature"]
 SAME_RUN = pd.Timedelta(minutes=30)
 COLUMNS = ["made", "kind", "model", "version", "target", "p10", "p50", "p90"]
 BANDS = ["p10", "p50", "p90"]
@@ -251,8 +254,10 @@ def complete(entries, live):
     both[BANDS] = both[BANDS].astype(float)
     means, original = [], widen(both, back=True)
     for name, members in AVERAGES.items():
-        group = original[original["model"].isin(members)].groupby(["made", "kind", "target"])
-        means.append(group[BANDS].mean()[group.size() == len(members)].reset_index().assign(model=name))
+        for kind in KINDS:
+            used = [m for m in members if m not in LEFT_OUT.get((kind, name), [])]
+            group = original[original["model"].isin(used) & (original["kind"] == kind)].groupby(["made", "kind", "target"])
+            means.append(group[BANDS].mean()[group.size() == len(used)].reset_index().assign(model=name))
     both = pd.concat([both, *means], ignore_index=True)
     both["version"] = both["model"].map(VERSIONS)
     both["order"] = both["model"].map(list(VERSIONS).index)

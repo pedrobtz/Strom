@@ -52,8 +52,8 @@ are never scored as live, and saved forecasts replace them day by day. `data/bac
 
 The page opens on the top-ranked model and lists the ranking below the chart. It compares
 Chronos with a GAM and LightGBM (both in R), the average of the three, LightGBM with
-temperature, Chronos with temperature, the average of those two, and "same as last week",
-for the hourly and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
+temperature, Chronos with temperature, a GAM with temperature, an average of these, and
+"same as last week", for the hourly and daily forecasts. `scripts/competition.py` runs right after the live forecast, on the
 same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
 A model that misses its turn misses that day. The ranking covers the last 90 days.
 
@@ -62,6 +62,10 @@ weekend. Their 80% ranges are also made about 30% wider (`WIDER` in `scripts/com
 because the original ones held only about 70% of the values. The middle forecast is not
 affected, and the averages use the original ranges. The benchmark below was run without
 bridge days and wider ranges.
+
+The GAM with temperature also keeps adjusting: with every new day, a Kalman filter updates how
+much each of its effects counts. It is part of the average with temperature for hourly load
+only, where tests showed a gain.
 
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.

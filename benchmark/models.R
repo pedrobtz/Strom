@@ -147,6 +147,95 @@ fit_gam <- function(d, steps, setting) {
   normal_bands(as.numeric(predict(fit, new)) + as.numeric(p$pred), as.numeric(p$se))
 }
 
+# ---- adjusting gam ----
+# A GAM with temperature whose effects keep adjusting: a Kalman filter updates their weights
+# with every new day. Hourly load gets one GAM per hour of the day. The idea is from the
+# winners of a load forecasting competition after Covid (https://arxiv.org/abs/2110.00334).
+# `temperature` covers the known past and the steps ahead (NA beyond the forecast).
+fit_gam_temperature <- function(d, steps, setting, temperature) {
+  hourly <- inherits(d$time, "POSIXct")
+  n <- nrow(d)
+  stopifnot(length(temperature) == n + steps, nrow(d) >= setting$window)
+  cal <- calendar(c(d$time, ahead(d, steps)))
+  cal$temp <- temperature
+  sums <- c(0, cumsum(ifelse(is.na(temperature), 0, temperature)))
+  i <- seq_along(temperature)
+  cal$slow <- (sums[i + 1] - sums[pmax(i - setting$slow, 0) + 1]) / pmin(i, setting$slow)
+  past <- (n - setting$window + 1):n
+  train <- cbind(y = log(d$y[past]), cal[past, ])
+  new <- cal[n + seq_len(steps), ]
+  weather <- y ~ type + yearend + bridge + s(doy, bs = "cc", k = 12) + s(temp, k = 8) + s(slow, k = 8)
+  if (hourly) {
+    mean <- numeric(steps)
+    errors <- numeric(nrow(train))
+    for (hour in 0:23) {
+      rows <- train$hour == hour
+      wanted <- new$hour == hour
+      if (!any(wanted)) wanted <- 1 # its errors are still needed
+      fit <- adjusting_gam(weather, train[rows, ], new[wanted, ], lag = 2, method = "GCV.Cp")
+      if (is.logical(wanted)) mean[wanted] <- fit$mean
+      errors[rows] <- fit$errors
+    }
+    return(carry_errors(mean, errors, 24 * 7 * 8, 24))
+  }
+  # Beyond the weather forecast, a GAM without temperature is better than the seasonal normal.
+  season <- y ~ type + yearend + bridge + s(doy, bs = "cc", k = 20)
+  fit <- adjusting_gam(season, train, new, lag = 7, method = "REML")
+  p <- carry_errors(fit$mean, fit$errors, 365, 7)
+  near <- which(!is.na(new$temp))
+  if (length(near)) {
+    fit <- adjusting_gam(weather, train, new[near, ], lag = 7, method = "REML")
+    p[near, ] <- carry_errors(fit$mean, fit$errors, 365, 7)
+  }
+  p
+}
+
+# Fit the GAM, then let the weights of its effects move. How fast is chosen on the last two
+# years: the speed that would have forecast best `lag` days ahead.
+adjusting_gam <- function(formula, train, new, lag, method) {
+  fit <- gam(formula, data = train, method = method, knots = list(doy = c(0.5, 366.5)))
+  effects <- predict(fit, train, type = "terms")
+  centre <- colMeans(effects)
+  spread <- apply(effects, 2, sd)
+  keep <- spread > 1e-8
+  scaled <- \(e) cbind(1, scale(e[, keep, drop = FALSE], centre[keep], spread[keep]))
+  x <- scaled(effects)
+  start <- c(attr(effects, "constant") + sum(centre[keep]), spread[keep])
+  runs <- lapply(c(0, 10^(-6:-1)), \(speed) kalman(train$y, x, start, fit$sig2, speed))
+  recent <- tail(seq_len(nrow(train))[-seq_len(lag)], 730)
+  best <- runs[[which.min(sapply(runs, \(run) {
+    sum((train$y[recent] - rowSums(x[recent, ] * run$weights[recent - lag, ]))^2)
+  }))]]
+  list(mean = drop(scaled(predict(fit, new, type = "terms")) %*% best$weights[nrow(x), ]), errors = best$errors)
+}
+
+# y = weights * x + noise, where the weights take a random step every day.
+kalman <- function(y, x, start, noise, speed) {
+  weight <- start
+  P <- diag(noise, length(start))
+  step <- diag(speed * noise, length(start))
+  weights <- matrix(0, length(y), length(start))
+  errors <- numeric(length(y))
+  for (i in seq_along(y)) {
+    P <- P + step
+    Px <- drop(P %*% x[i, ])
+    total <- sum(x[i, ] * Px) + noise
+    errors[i] <- y[i] - sum(x[i, ] * weight)
+    weight <- weight + Px * errors[i] / total
+    P <- P - tcrossprod(Px) / total
+    weights[i, ] <- weight
+  }
+  list(weights = weights, errors = errors)
+}
+
+# Recent errors carry forward, and give the range.
+carry_errors <- function(mean, errors, window, period) {
+  season <- list(order = c(1, 0, 0), period = period)
+  model <- arima(tail(errors, window), order = c(2, 0, 0), seasonal = season, method = "CSS")
+  p <- predict(model, length(mean))
+  normal_bands(mean + as.numeric(p$pred), as.numeric(p$se))
+}
+
 # ---- lightgbm ----
 # Boosted trees that predict load relative to the last week's mean, one per quantile.
 tree_rows <- function(y, cal, n, h) {
