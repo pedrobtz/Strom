@@ -1,7 +1,7 @@
 # The R entrants of the live competition, called by competition.py.
 # Usage: Rscript scripts/competition.R <folder with jobs> <part> <number of parts>
 #
-# Settings are frozen: the ones chosen in the benchmark. To change a model, also raise
+# Settings are frozen: the ones chosen in the benchmark. LightGBM also knows bridge days. To change a model, also raise
 # its version in competition.py, so that it starts a new record.
 
 source("benchmark/models.R")
@@ -39,9 +39,11 @@ for (i in seq_len(nrow(jobs))) {
     # One failing model must not stop the others.
     tryCatch({
       setting <- entrants[[model]][[job$kind]]
-      p <- if (model == "lightgbm_temperature") {
+      p <- if (model == "lightgbm") {
+        fit_lightgbm(known, job$steps, setting, bridge = TRUE)
+      } else if (model == "lightgbm_temperature") {
         temperature <- read.csv(file.path(folder, paste0("temperature-", job$job, ".csv")))$celsius
-        fit_lightgbm(known, job$steps, setting, temperature)
+        fit_lightgbm(known, job$steps, setting, temperature, bridge = TRUE)
       } else {
         fitters[[model]](known, job$steps, setting)
       }

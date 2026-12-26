@@ -57,6 +57,9 @@ daily forecasts. `scripts/competition.py` runs right after the live forecast, on
 same data, and adds every entry to the append-only log `data/competition-YYYY.csv`.
 A model that misses its turn misses that day. The ranking covers the last 90 days.
 
+Both LightGBM models know bridge days: a single working day between a public holiday and a
+weekend. The benchmark below was run without that.
+
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
 The strip below the chart shows measured temperature and those forecasts, which are kept
@@ -73,7 +76,8 @@ chosen from the forecasts, not from what happened. It is extra information and d
 affect the ranking.
 
 Settings are frozen. To change a model, raise its version in `competition.py`: it then
-starts a new record. `data/competition-replayed.csv.gz` holds simulated entries for past
+starts a new record. Then run `competition.py --replay`, which simulates its past days again.
+`data/competition-replayed.csv.gz` holds simulated entries for past
 days (`competition.py --replay`). They fill the 90 days until live days replace them one by
 one, and the page says how many of each there are. Weekly forecasts come from Chronos only.
 
