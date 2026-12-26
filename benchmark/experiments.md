@@ -12,7 +12,8 @@ How to read it:
 - Unless noted, tests use the benchmark's starting points: 88 daily forecasts (14 days ahead)
   and 102 hourly ones (3 days ahead) over two years, with only what was known at the time.
 - "Current average" is the mean of the plain Chronos and LightGBM + temperature, as it was
-  until 26 December 2026.
+  until 26 December 2026. "New average" is the one since then: Chronos + temperature and
+  LightGBM + temperature.
 - PR numbers link to the details. Tests without one were run by hand and their scripts were
   not kept.
 
@@ -33,12 +34,17 @@ How to read it:
 
 | Idea | Result | Tested |
 | --- | --- | --- |
+| GAM with temperature that keeps adjusting: one GAM per hour of the day (one in all for daily), then a Kalman filter on its effects | Hourly: +6% against the new average, where the live GAM is at +15%. Added to the new average: -2.5% (-1.4%, then -3.2%), range 78 to 82%. Daily: +10% alone, -1.2% added, could be chance. The gain comes from the adjusting, not from temperature | 2026-12-26 |
+| Our own small Transformer (encoder-decoder, 64 wide, 2+2 layers), retrained monthly, mean of 3 runs | Daily: +2% against the new average, and -3.8% when added to it (-2.5%, then -5.0%). Hourly: +11% alone, -1.1% added, could be chance, and its range is too narrow (72%). A wider network was no better, and longer training was worse. Single runs differ, so several are needed | 2026-12-26 |
 | Temperature and calendar (holidays, bridge days, year end) given to Chronos-2 | Chronos -3.5% daily and -6.4% hourly. The current average with it: -0.8% daily (could be chance) and -3.7% hourly, but most of that came from the first year (-7.3%, then -1.3%) | 2026-12-26 |
 
 ## Tried and left out
 
 | Idea | Result | Tested |
 | --- | --- | --- |
+| LightGBM that corrects the errors of Chronos | Alone never better than the new average (+1 to +7%). With LightGBM + temperature: -1.9% daily, -0.2% hourly at best, out of many versions. Needs thousands of past Chronos forecasts | 2026-12-26 |
+| Linear regression with many inputs (lasso, one per step ahead) | +11% daily and +6% hourly against the new average. Added to it: +0.7% daily, -1.2% hourly. On top of the adjusting GAM it adds nothing clear | 2026-12-26 |
+| Textbook regression (calendar and temperature, no past load) | +35% daily and +30% hourly against the new average. Better than repeating last week | 2026-12-26 |
 | Calendar alone given to Chronos-2 | -1% daily and hourly, could be chance. Public holidays outside Christmas: Chronos -26%, but LightGBM + temperature stays better there. 24 December to 2 January: no gain | 2026-12-26 |
 | Chronos's forecast as an input to LightGBM ("stacking") | Better than LightGBM alone (hourly -5 to -8%), but 1-4% worse than the plain average in all four tests, and its range is less reliable. One simple version tested | 2026-12-25 |
 | More weight in the average for recently better models | No difference hourly. Daily: a small gain in the last 90 days, not over two years | 2026-12-26 |
@@ -62,9 +68,9 @@ How to read it:
 
 ## Not tried yet
 
-- LightGBM that corrects the errors of Chronos.
 - Chronos-2 trained further on our data, or the full-size Chronos-2.
-- XGBoost and CatBoost.
+- XGBoost and CatBoost, and other pretrained models such as TimesFM, TiRex and Moirai. Low
+  priority: close relatives of what we have.
 - A readable LightGBM: one input per tree, plus a few chosen pairs.
 - Wider ranges on rare days only.
 - School holidays.
