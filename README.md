@@ -71,6 +71,8 @@ The Transformer (`scripts/transformer.py`) is a small neural network trained onl
 load, the mean of three. The nightly action trains it further once a month, on the newest
 data, and keeps the trained networks in `data/transformer/`. It is part of the average with
 temperature for daily load only. Hourly it was not good enough.
+[An article of the R package zulm](https://pedrobtz.github.io/zulm/articles/electricity.html) trains
+almost the same network in R, from the data in this repository.
 
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
