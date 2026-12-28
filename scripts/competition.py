@@ -31,12 +31,12 @@ import transformer
 from forecast import DATA, ZONE, history, horizon, label
 
 ROOT = DATA.parent
-KINDS = ["hourly", "daily"]
+KINDS = ["daily"]
 # Raise a version when a model changes, and those of its averages: it then starts a new
 # record. Run --replay after that, to simulate its past days again.
 # LightGBM: 2 knows bridge days, 3 has a wider range. Average with temperature: 3 has the
-# Chronos that sees temperature, 4 also has the GAM with temperature for hourly, 5 also has
-# the Transformer for daily. The monthly training of that one does not change its version.
+# Chronos that sees temperature, 5 also has the Transformer. The monthly training of that one
+# does not change its version.
 VERSIONS = {
     "chronos": 1, "gam": 1, "lightgbm": 3, "average": 2, "naive": 1,
     "lightgbm_temperature": 3, "average_temperature": 5, "chronos_temperature": 1,
@@ -44,19 +44,13 @@ VERSIONS = {
 }
 AVERAGES = {
     "average": ["chronos", "gam", "lightgbm"],
-    "average_temperature": ["chronos_temperature", "lightgbm_temperature", "gam_temperature", "transformer_temperature"],
+    # Without the GAM with temperature: in the two-year test it did not clearly help.
+    "average_temperature": ["chronos_temperature", "lightgbm_temperature", "transformer_temperature"],
 }
-# In the two-year test the GAM made the hourly average better, but not clearly the daily one.
-LEFT_OUT = {("daily", "average_temperature"): ["gam_temperature"]}
-# The Transformer was not good enough for hourly load.
-ONLY = {"transformer_temperature": ["daily"]}
 # LightGBM's own 80% range held only about 70% of the values. Both sides are made this much
 # wider, which gave 80% on two years of forecasts before 20 September 2026. The averages use
 # the original ranges: theirs are close to 80% already.
-WIDER = {
-    ("hourly", "lightgbm"): 1.30, ("hourly", "lightgbm_temperature"): 1.30,
-    ("daily", "lightgbm"): 1.29, ("daily", "lightgbm_temperature"): 1.36,
-}
+WIDER = {"lightgbm": 1.29, "lightgbm_temperature": 1.36}
 # All that run here. The plain Chronos is the live model: forecast.py runs it.
 ENTRANTS = [m for m in VERSIONS if m != "chronos" and m not in AVERAGES]
 WITH_TEMPERATURE = ["lightgbm_temperature", "chronos_temperature", "gam_temperature", "transformer_temperature"]
@@ -72,26 +66,18 @@ KEEP_WHY = pd.Timedelta(days=100)  # a little more than the slider shows
 MIN_MORNINGS = 28
 RANKED_DAYS = 90  # the ranking looks this far back
 # Neighbouring forecasts share days, so they are resampled in blocks of mornings.
-BLOCK = {"hourly": 7, "daily": 14}
+BLOCK = {"daily": 14}
 # A big change: these models together expect the load to differ from last week by at least
 # this many percent. Known in advance, so it does not favour models that always predict
 # drama. The cutoffs mark the top 20% in the two-year benchmark, and stay fixed.
 EXPECTED_BY = ["chronos", "gam", "lightgbm"]
-BIG_CHANGE = {"hourly": 8.5, "daily": 5.7}
+BIG_CHANGE = {"daily": 5.7}
 MIN_BIG_DAYS = 28
 
 
-def models_for(kind, models=VERSIONS):
-    return [m for m in models if kind in ONLY.get(m, KINDS)]
-
-
-def temperature_for(kind, made, index, steps, past, forecasts):
-    """What was known about temperature at `made`, on the periods of one series."""
-    hourly = temperature.known_at(made, past, forecasts)
-    if kind == "hourly":
-        wanted = pd.date_range(index[0], periods=len(index) + steps, freq="h")
-        return hourly.reindex(wanted)
-    local = hourly.tz_convert(ZONE)
+def temperature_for(made, index, steps, past, forecasts):
+    """What was known about temperature at `made`, on the days of one series."""
+    local = temperature.known_at(made, past, forecasts).tz_convert(ZONE)
     day = local.index.tz_localize(None).normalize()
     daily = local.groupby(day).mean()
     # The last day is only partly covered by the forecast.
@@ -101,14 +87,14 @@ def temperature_for(kind, made, index, steps, past, forecasts):
 
 def temperature_rows(kind, made, ahead, started):
     """The part of the temperatures that was a forecast at `made`."""
-    # The hour of `made` was measured; its day was only partly over.
-    ahead = ahead.iloc[started if kind == "hourly" else max(started - 1, 0) :].dropna()
-    return [[made.strftime("%Y-%m-%dT%H:%MZ"), kind, label(kind, t), round(v, 1)] for t, v in ahead.items()]
+    # The day of `made` was only partly over.
+    ahead = ahead.iloc[max(started - 1, 0) :].dropna()
+    return [[made.strftime("%Y-%m-%dT%H:%MZ"), kind, label(t), round(v, 1)] for t, v in ahead.items()]
 
 
 def widen(rows, back=False):
     """Make the ranges of the LightGBM models wider, or undo that."""
-    factor = pd.Series([WIDER.get(pair, 1) for pair in zip(rows["kind"], rows["model"])], index=rows.index, dtype=float)
+    factor = rows["model"].map(WIDER).fillna(1.0)
     factor = 1 / factor if back else factor
     return rows.assign(**{b: rows["p50"] + factor * (rows[b] - rows["p50"]) for b in ("p10", "p90")})
 
@@ -157,10 +143,10 @@ def run_entrants(series, turns, processes, models=ENTRANTS, keep=True):
         for i, (kind, made, n) in enumerate(turns):
             moments, skip = horizon(kind, series[kind].iloc[:n], made)
             steps = skip + forecast.KINDS[kind]["steps"]
-            entered = models_for(kind, models)
+            entered = list(models)
             if set(entered) & set(WITH_TEMPERATURE):
                 try:
-                    known = temperature_for(kind, made, series[kind].index[:n], steps, past, forecasts)
+                    known = temperature_for(made, series[kind].index[:n], steps, past, forecasts)
                     known.round(3).to_csv(folder / f"temperature-{i}.csv", index=False, header=["celsius"], na_rep="NA")
                     used += temperature_rows(kind, made, known.iloc[n:], skip)
                 except ValueError as error:
@@ -179,12 +165,12 @@ def run_entrants(series, turns, processes, models=ENTRANTS, keep=True):
                 except Exception as error:
                     print(f"::warning::{model} ({kind}) failed: {type(error).__name__}: {error}")
             jobs.append([i, kind, n, steps, " ".join(entered)])
-            targets[i] = [(label(kind, moments[h]), h < skip) for h in range(steps)]
+            targets[i] = [(label(moments[h]), h < skip) for h in range(steps)]
         jobs = [job for job in jobs if job[-1]]  # some have no R model to run
         pd.DataFrame(jobs, columns=["job", "kind", "n", "steps", "models"]).to_csv(folder / "jobs.csv", index=False)
         for kind in {turn[0] for turn in turns}:
             known = series[kind]
-            pd.DataFrame({"time": [label(kind, t) for t in known.index], "y": known.to_numpy()}).to_csv(
+            pd.DataFrame({"time": [label(t) for t in known.index], "y": known.to_numpy()}).to_csv(
                 folder / f"{kind}.csv", index=False
             )
         command = ["Rscript", "scripts/competition.R", str(folder)]
@@ -213,7 +199,7 @@ def save_why(rows, turns, targets):
     """Keep why the LightGBM models forecast what they did, for the page.
 
     Per forecast: the mean load of the last week, and how far each group of inputs moves the
-    forecast away from it, in MW or GWh. The parts add up to the forecast.
+    forecast away from it, in GWh. The parts add up to the forecast.
     """
     saved = json.loads(WHY.read_text()) if WHY.exists() else {}
     for (job, model), part in rows.groupby(["job", "model"]):
@@ -226,11 +212,10 @@ def save_why(rows, turns, targets):
         effects = effects.mul(level * np.expm1(total) / total.where(total != 0, 1), axis=0)
         # Usually zero. It is not when the middle forecast had crossed an edge of the range.
         effects["recent"] += part["p50"] - level - effects.sum(axis=1)
-        digits = 0 if kind == "hourly" else 1
         saved.setdefault(kind, {}).setdefault(model, {})[made.strftime("%Y-%m-%dT%H:%MZ")] = {
             "start": targets[job][0][0],
-            "level": round(level, digits),
-            **{name: [round(v, digits) for v in effects[name]] for name in effects},
+            "level": round(level, 1),
+            **{name: [round(v, 1) for v in effects[name]] for name in effects},
         }
     for models in saved.values():
         newest = max(pd.Timestamp(made) for forecasts in models.values() for made in forecasts)
@@ -267,16 +252,14 @@ def complete(entries, live):
     means, original = [], widen(both, back=True)
     for name, members in AVERAGES.items():
         for kind in KINDS:
-            used = [m for m in models_for(kind, members) if m not in LEFT_OUT.get((kind, name), [])]
-            group = original[original["model"].isin(used) & (original["kind"] == kind)].groupby(["made", "kind", "target"])
-            means.append(group[BANDS].mean()[group.size() == len(used)].reset_index().assign(model=name))
+            group = original[original["model"].isin(members) & (original["kind"] == kind)].groupby(["made", "kind", "target"])
+            means.append(group[BANDS].mean()[group.size() == len(members)].reset_index().assign(model=name))
     both = pd.concat([both, *means], ignore_index=True)
     both["version"] = both["model"].map(VERSIONS)
     both["order"] = both["model"].map(list(VERSIONS).index)
     both = both.sort_values(["made", "kind", "order", "target"], ignore_index=True)
-    digits = both["kind"].map({"hourly": 0, "daily": 1})
     for band in BANDS:
-        both[band] = [f"{v:.{d}f}" for v, d in zip(both[band], digits)]
+        both[band] = [f"{v:.1f}" for v in both[band]]
     return both[COLUMNS]
 
 
@@ -336,15 +319,10 @@ def enter_update(series, now):
     print(f"Updated with newer data, not scored: {', '.join(kinds)}")
 
 
-def everyone(rows):
-    """How many models there are for the kind of each row."""
-    return rows["kind"].map({kind: len(models_for(kind)) for kind in KINDS})
-
-
 def replay(series, processes):
     replayed, log, entered = pd.read_csv(DATA / "replayed.csv"), forecast.read_log(), current(read_competition())
     # A live day counts only if all models of today entered it. Otherwise it is simulated.
-    entered = entered[entered.groupby(["kind", "made"])["model"].transform("nunique") == everyone(entered)]
+    entered = entered[entered.groupby(["kind", "made"])["model"].transform("nunique") == len(VERSIONS)]
     log = log[~log["made"].str[:10].isin([*replayed["made"].str[:10], *entered["made"].str[:10]])]
     live = pd.concat([replayed, log])
     live = live[live["kind"].isin(KINDS)]
@@ -352,21 +330,19 @@ def replay(series, processes):
     # Run only what is missing, so that a new model can join without repeating the others.
     known = set(zip(old["kind"], old["made"], old["model"]))
     pairs = live[["kind", "made"]].drop_duplicates()
-    missing = [m for m in ENTRANTS if any(
-        (k, t, m) not in known for k, t in pairs.itertuples(index=False) if m in models_for(k)
-    )]
-    wanted = [*missing, *AVERAGES]  # an average can be new without a new model for that kind
-    live = live[[any((k, t, m) not in known for m in models_for(k, wanted)) for k, t in zip(live["kind"], live["made"])]]
+    missing = [m for m in ENTRANTS if any((k, t, m) not in known for k, t in pairs.itertuples(index=False))]
+    wanted = [*missing, *AVERAGES]  # an average can be new without a new model
+    live = live[[any((k, t, m) not in known for m in wanted) for k, t in zip(live["kind"], live["made"])]]
     if live.empty:
         print("No missing days")
         return
     turns = []
     for kind, made in live[["kind", "made"]].drop_duplicates().itertuples(index=False):
         now = pd.Timestamp(made)
-        past = series[kind].loc[: forecast.known_until(kind, now)]
+        past = series[kind].loc[: forecast.known_until(now)]
         targets, skip = horizon(kind, past, now)
         first = live[(live["kind"] == kind) & (live["made"] == made)]["target"].min()
-        assert label(kind, targets[skip]) == first, (kind, made)
+        assert label(targets[skip]) == first, (kind, made)
         turns.append((kind, now, len(past)))
     fresh, begun = run_entrants(series, turns, min(processes, len(turns)), missing)
     add_started(begun, replace=True)
@@ -386,15 +362,10 @@ def pinball(actual, value, q):
     return np.maximum(q * (actual - value), (q - 1) * (actual - value))
 
 
-def forecast_day(kind, target):
-    """The Swiss day a period belongs to."""
-    return pd.Timestamp(target).tz_convert(ZONE).date() if kind == "hourly" else target
-
-
 def combine(live, replayed):
     """Live days, and simulated ones where there is no live day with all models."""
     day = [live["kind"], live["made"].str[:10]]
-    full = live[live.groupby(day)["model"].transform("nunique") == everyone(live)]
+    full = live[live.groupby(day)["model"].transform("nunique") == len(VERSIONS)]
     days = set(zip(full["kind"], full["made"].str[:10]))
     rest = replayed[[pair not in days for pair in zip(replayed["kind"], replayed["made"].str[:10])]]
     return pd.concat([rest.assign(live=False), full.assign(live=True)], ignore_index=True)
@@ -405,7 +376,7 @@ def rank(rows, kind, actual):
     rows = rows[(rows["kind"] == kind) & (rows["version"] == rows["model"].map(VERSIONS))]
     rows = rows.assign(actual=rows["target"].map(actual)).dropna(subset="actual")
     size = rows.groupby(["made", "target"])["model"].transform("nunique")
-    rows = rows[size == len(models_for(kind))].copy()
+    rows = rows[size == len(VERSIONS)].copy()
     if rows.empty:
         return None
     made = pd.to_datetime(rows["made"].str[:10])
@@ -419,7 +390,7 @@ def rank(rows, kind, actual):
     change = (middle[EXPECTED_BY].mean(axis=1) / middle["naive"] - 1).abs() * 100
     big = change.index[change >= BIG_CHANGE[kind]]
     big_loss = rows.set_index(["made", "target"]).loc[big].groupby("model")["loss"].sum()
-    big_days = len({forecast_day(kind, target) for target in big.get_level_values("target")})
+    big_days = big.get_level_values("target").nunique()
     loss = rows.pivot_table(index="made", columns="model", values="loss", aggfunc="sum").sort_index()
     total = loss.sum()
     order = total.sort_values(kind="stable").index
@@ -464,7 +435,7 @@ def write_page_data(series):
             model: forecast.recent_origins(
                 kind, *(d[(d["kind"] == kind) & (d["model"] == model)] for d in (live, replayed)), model
             )
-            for model in models_for(kind) if model != "chronos"
+            for model in VERSIONS if model != "chronos"
         }
         for kind in KINDS
     }
@@ -472,7 +443,7 @@ def write_page_data(series):
     board = {"needed": MIN_MORNINGS, "needed_big": MIN_BIG_DAYS, "big_change": BIG_CHANGE, "ranking": {}}
     both = combine(live, replayed)
     for kind in KINDS:
-        actual = {label(kind, t): v for t, v in series[kind].dropna().items()}
+        actual = {label(t): v for t, v in series[kind].dropna().items()}
         board["ranking"][kind] = rank(both, kind, actual)
     (DATA / "leaderboard.json").write_text(json.dumps(board, separators=(",", ":")) + "\n")
 
@@ -485,16 +456,14 @@ def write_temperature():
     local = hourly.tz_convert(ZONE)
     day = local.index.tz_localize(None).normalize()
     daily = local.groupby(day).mean()[local.groupby(day).size() >= 23].asfreq("D")
-    monday = daily.index - pd.to_timedelta(daily.index.day_of_week, unit="D")
-    weekly = daily.groupby(monday).mean()[daily.groupby(monday).count() == 7].asfreq("7D")
     shown = json.loads((DATA / "forecast.json").read_text())
     saved = temperature.read_saved()
     page = {}
-    for kind, series in {"hourly": hourly.asfreq("h"), "daily": daily, "weekly": weekly}.items():
+    for kind, series in {"daily": daily}.items():
         series = series.loc[pd.Timestamp(shown[kind]["actual"]["start"]) :]
         page[kind] = {
             "actual": {
-                "start": label(kind, series.index[0]),
+                "start": label(series.index[0]),
                 "values": [None if np.isnan(v) else round(v, 1) for v in series],
             },
             "forecasts": {
@@ -518,7 +487,7 @@ def main():
         turns = [(kind, now, len(filled[kind])) for kind in KINDS]
         ran = run_entrants(filled, turns, len(turns), keep=False)[0].groupby(["kind", "model"]).size()
         print(ran.to_string())
-        missing = {(k, m) for k in KINDS for m in models_for(k, ENTRANTS)} - set(ran.index)
+        missing = {(k, m) for k in KINDS for m in ENTRANTS} - set(ran.index)
         if missing:
             raise SystemExit(f"Did not run: {sorted(missing)}")
         write_page_data(observed)

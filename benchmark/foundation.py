@@ -2,6 +2,9 @@
 
 Uses the same data preparation and model as the live forecast (scripts/forecast.py).
 Run this before run.R.
+
+The live forecast is daily only since 26 December 2026. To run the hourly part of this benchmark
+too, use the scripts/ of commit 3b9cb1f.
 """
 
 import sys
@@ -16,8 +19,8 @@ sys.path.insert(0, str(HERE.parent / "scripts"))
 import forecast  # noqa: E402
 
 OUT = HERE / "results"
-# Periods in a year, and a gap between test points that moves through the week (and day).
-PLAN = {"hourly": (8760, 24 * 7 + 5), "daily": (365, 8)}
+# Periods in a year, and a gap between test points that moves through the week.
+PLAN = {"daily": (365, 8)}
 
 
 def main():
@@ -30,7 +33,7 @@ def main():
         filled = forecast.history(series[kind])
         values, steps = filled.to_numpy(), forecast.KINDS[kind]["steps"]
         pd.DataFrame({
-            "time": [forecast.label(kind, t) for t in filled.index],
+            "time": [forecast.label(t) for t in filled.index],
             "y": filled.to_numpy().round(3),
             "observed": observed.notna().astype(int).to_numpy(),
         }).to_csv(OUT / f"series-{kind}.csv", index=False)
