@@ -4,7 +4,8 @@ on:
   schedule:
     # 05:43 in Swiss winter, 06:43 in summer: the previous day is complete by then.
     - cron: "43 4 * * *"
-    # A second try in case the source was down. It never replaces a saved forecast.
+    # Forecasts again if newer data has arrived; also a second try if the source was down.
+    # It never replaces a saved forecast, and only the saved one is scored.
     - cron: "43 14 * * *"
   workflow_dispatch:
   pull_request:
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60  # the weather service may ask us to wait
     permissions:
       contents: write
     steps:
@@ -43,12 +44,42 @@ jobs:
         env:
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
         run: python scripts/update_data.py --check-backup
+      - name: Fetch official daily consumption
+        run: python scripts/update_official.py
       - name: Forecast and score
         run: python scripts/forecast.py
       # Today's forecast usually exists already, so make sure the model itself runs.
       - name: Test the model on the past year
         if: github.event_name == 'pull_request'
         run: python scripts/forecast.py --backtest
+      # The leaderboard comes after the forecast, so a problem here cannot stop that.
+      # If only the hourly data is too old, the daily forecasts still compete.
+      - uses: r-lib/actions/setup-r@v2
+        if: ${{ !cancelled() }}
+        with:
+          r-version: "4.6.2"
+          use-public-rspm: true
+      - name: Install LightGBM
+        if: ${{ !cancelled() }}
+        # A dated snapshot, so that the competing model stays the same.
+        run: >
+          Rscript -e 'install.packages("lightgbm", repos = sprintf(
+          "https://packagemanager.posit.co/cran/__linux__/%s/2026-12-22", system("lsb_release -cs", intern = TRUE)))'
+          -e 'library(lightgbm); library(mgcv)'
+      # Once a month. If it fails, the networks of last month stay in use.
+      - name: Train the Transformer when it is due
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python scripts/transformer.py
+      - name: Test the monthly training
+        if: github.event_name == 'pull_request'
+        run: python scripts/transformer.py --test
+      - name: Enter the competition and rank the models
+        if: ${{ !cancelled() }}
+        run: python scripts/competition.py
+      - name: Test the competing models
+        if: github.event_name == 'pull_request'
+        run: python scripts/competition.py --test
       - name: Fetch cantons when a new month is out
         if: ${{ !cancelled() }}
         run: python scripts/update_cantons.py

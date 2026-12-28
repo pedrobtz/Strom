@@ -1,3 +1,7 @@
 .venv/
 __pycache__/
 .playwright-mcp/
+
+benchmark/results/series-*.csv
+benchmark/results/*-chronos.csv
+benchmark/.quarto/

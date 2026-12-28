@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strom: energy in Switzerland</title>
+<meta name="description" content="Where Swiss electricity comes from, when the country imports, and which sectors use it. Official figures since 1970.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M13 1 4 14h6l-1 9 11-14h-7z' fill='%23257de0'/></svg>">
+<link rel="stylesheet" href="../modelling/style.css">
+</head>
+<body>
+<main>
+  <p class="muted"><a href="../">Strom</a></p>
+  <h1>Energy in Switzerland</h1>
+  <p class="lead">Where does the electricity come from, when does the country need imports, and who uses it? This page is background to <a href="../">our forecasts</a>, which do not use this data.</p>
+  <noscript><p class="note">The charts on this page need JavaScript.</p></noscript>
+  <p id="status" role="status" class="muted">Loading data…</p>
+  <div class="facts" id="facts"></div>
+
+  <section id="production">
+    <h2>Where the electricity comes from</h2>
+    <div class="card">
+      <h3>Production per year, TWh</h3>
+      <div class="legend muted" id="years-legend"></div>
+      <div class="plot" id="years-plot"></div>
+      <p id="years-result"></p>
+    </div>
+    <p>River plants run with the water that is there. Storage plants keep water in mountain lakes and produce when electricity is needed or expensive. Some of them also pump water back up, which uses more electricity than it gives back later.</p>
+    <p>Nuclear power fell in 2025 mainly because one plant, Gösgen, was out of service from late May. It made <a href="https://www.kkg.ch/api/rm/742H2M3AG4B5W37/kkg-geschaeftsbericht-2025.pdf">3.4 TWh that year</a>, less than half of normal, and <a href="https://www.srf.ch/news/schweiz/nach-unterbruch-am-netz-akw-goesgen-startet-nach-zehn-monaten-pause">came back after ten months</a>.</p>
+  </section>
+
+  <section id="seasons">
+    <h2>Summer and winter</h2>
+    <p>A year can look balanced and still hide a gap. Rivers carry most water in early summer and the sun is strongest then, but people use most electricity in winter.</p>
+    <div class="card">
+      <div class="filter"><label>Year <select id="months-year"></select></label></div>
+      <h3 class="gap">Production and consumption per month, TWh</h3>
+      <div class="legend muted" id="months-legend"></div>
+      <div class="plot" id="months-plot"></div>
+      <p id="months-result" aria-live="polite"></p>
+    </div>
+    <div class="card">
+      <div class="filter"><label>Half-year <select id="half"><option value="winter">Winter, October to March</option><option value="summer">Summer, April to September</option></select></label></div>
+      <h3 class="gap">Imports minus exports, TWh</h3>
+      <div class="legend muted"><span><i class="key fill" style="background:var(--series)"></i>More imports</span><span><i class="key fill" style="background:var(--forecast)"></i>More exports</span></div>
+      <div class="plot small" id="half-plot"></div>
+      <p id="half-result" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <section id="sectors">
+    <h2>Who uses it</h2>
+    <p>Electricity is only one part of the energy that people and companies use. Choose another one to compare.</p>
+    <div class="card">
+      <div class="filter"><label>Energy <select id="carrier"></select></label></div>
+      <h3 class="gap">Consumption by sector, TWh</h3>
+      <div class="legend muted" id="sectors-legend"></div>
+      <div class="plot" id="sectors-plot"></div>
+      <p id="sectors-result" aria-live="polite"></p>
+    </div>
+    <h3 id="mix-title"></h3>
+    <div class="scroll-x"><table id="mix"></table></div>
+    <p class="muted">Flights that refuel in Switzerland count as transport. “Other” is farming and a statistical difference; as a type of energy it is mainly heat pumps, solar heat, waste, coal and biofuels.</p>
+    <p id="sectors-lesson"></p>
+  </section>
+
+  <footer class="muted">
+    <p id="snapshot"></p>
+    <p>Data: Swiss Federal Office of Energy, electricity balance <a href="https://opendata.swiss/de/organization/bundesamt-fur-energie-bfe">by year and by month</a> and overall energy statistics. Code: <a href="https://github.com/pedrobtz/Strom/tree/main/energy">GitHub</a>.</p>
+  </footer>
+</main>
+<script src="../modelling/charts.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
