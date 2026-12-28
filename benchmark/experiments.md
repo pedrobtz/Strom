@@ -14,7 +14,7 @@ How to read it:
 - "Current average" is the mean of the plain Chronos and LightGBM + temperature, as it was
   until 26 December 2026. "New average" is the one since then: Chronos + temperature and
   LightGBM + temperature.
-- The live forecast is **daily only** since 26 December 2026. Hourly and weekly results stay
+- The live forecast is **daily only** since 28 December 2026. Hourly and weekly results stay
   here in case they are wanted again; the code is in commit 3b9cb1f.
 - PR numbers link to the details. Tests without one were run by hand and their scripts were
   not kept.

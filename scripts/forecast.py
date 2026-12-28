@@ -2,7 +2,7 @@
 
 The daily load (next 14 days, GWh) is forecast from data/load-*.csv, which is hourly. It gets
 a median and an 80% range from a small pretrained model, plus a simple baseline to beat.
-Until 26 December 2026 there were hourly and weekly forecasts too: the logs still hold them,
+Until 28 December 2026 there were hourly and weekly forecasts too: the logs still hold them,
 as another `kind`.
 
 data/forecasts-YYYY.csv is an append-only log: a day's forecast is written once,
