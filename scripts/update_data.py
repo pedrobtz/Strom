@@ -27,6 +27,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
+from zoneinfo import ZoneInfo
 
 API = "https://api.energy-charts.info/public_power?country=ch&start={}&end={}"
 BACKUP_API = "https://web-api.tp.entsoe.eu/api"
@@ -112,8 +113,8 @@ def parse_entsoe(xml):
     }
 
 
-def fetch_backup_hours(start, end, token):
-    """Return ENTSO-E's hours, after checking them against the saved ones."""
+def request_backup(start, end, token):
+    """Return ENTSO-E's hours as they are."""
     query = {
         "securityToken": token,
         "documentType": "A65",  # total load
@@ -130,6 +131,12 @@ def fetch_backup_hours(start, end, token):
         raise BackupUnusable(f"{type(error).__name__}: {error}") from None
     if not hours:
         raise BackupUnusable("no load values")
+    return hours
+
+
+def fetch_backup_hours(start, end, token):
+    """Return ENTSO-E's hours, after checking them against the saved ones."""
+    hours = request_backup(start, end, token)
     saved = read_saved(range(start.year, end.year + 1))
     differences = [mw / saved[hour] - 1 for hour, mw in hours.items() if hour in saved]
     if len(differences) < MIN_SHARED_HOURS:
@@ -142,6 +149,38 @@ def fetch_backup_hours(start, end, token):
     if typical > MAX_BACKUP_DIFFERENCE:
         raise BackupUnusable(f"it differs from the saved data by {typical:.1%}")
     return hours
+
+
+def compare_backup(start, end, token):
+    """Print, per month, how ENTSO-E compares with the saved hours and the official days."""
+    hours = request_backup(start, end, token)
+    saved = read_saved(range(start.year, end.year + 1))
+    with open(DATA / "official-daily.csv", newline="") as file:
+        official = {row[0]: float(row[1]) for row in list(csv.reader(file))[1:]}
+    zone = ZoneInfo("Europe/Zurich")
+    ratios, days = defaultdict(list), defaultdict(lambda: ([], []))
+    for hour, mw in hours.items():
+        if hour in saved:
+            local = hour.astimezone(zone)
+            ratios[f"{local:%Y-%m}"].append(mw / saved[hour])
+            ratios[f"hour {local:%H}"].append(mw / saved[hour])
+            days[f"{local:%Y-%m-%d}"][0].append(mw / 1000)
+            days[f"{local:%Y-%m-%d}"][1].append(saved[hour] / 1000)
+    gaps = defaultdict(list)
+    for day, (backup, main_source) in days.items():
+        if day in official and len(backup) >= 23:
+            gaps[day[:7]].append((sum(backup) / official[day], sum(main_source) / official[day]))
+    print("Period   | ENTSO-E / saved, hourly: median, 5%, 95% | days | ENTSO-E / official | saved / official")
+    for key in sorted(ratios):
+        values = sorted(ratios[key])
+        low, high = values[len(values) // 20], values[-1 - len(values) // 20]
+        text = f"{key:8} | {median(values):.3f} {low:.3f} {high:.3f}"
+        if gaps[key]:
+            text += f" | {len(gaps[key])} | {median(g[0] for g in gaps[key]):.3f} | {median(g[1] for g in gaps[key]):.3f}"
+        print(text)
+    typical = median(r for key, values in ratios.items() if key[0] == "2" for r in values)
+    left = sorted(abs(mw / saved[h] / typical - 1) for h, mw in hours.items() if h in saved)
+    print(f"After dividing by {typical:.3f}: median difference {median(left):.1%}, 95% within {left[len(left) * 95 // 100]:.1%}")
 
 
 def use_backup(start, end, token):
@@ -193,6 +232,7 @@ def main():
         if not token:
             print("::warning::ENTSOE_TOKEN is not set, so the backup source was not tested")
             return
+        compare_backup(today - timedelta(days=364), today, token)
         fetch_backup_hours(today - timedelta(days=30), today, token)
         return
     if args.since:
