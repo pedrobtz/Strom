@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strom: how to build a forecast, step by step</title>
+<meta name="description" content="A complete modelling project on Swiss electricity use: data, quality checks, exploration, models, testing and monitoring.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M13 1 4 14h6l-1 9 11-14h-7z' fill='%23257de0'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <p class="muted"><a href="../">Strom</a></p>
+  <h1>How to build a forecast, step by step</h1>
+  <p class="lead">How much electricity will Switzerland use on each of the next 14 days? This page goes through the whole modelling project behind <a href="../">our daily forecast</a>, from raw data to a forecast that is checked in public. You can change things in every chart and see what happens.</p>
+  <noscript><p class="note">The charts on this page need JavaScript.</p></noscript>
+  <p id="status" role="status" class="muted">Loading data…</p>
+
+  <section id="map">
+    <h2>The steps</h2>
+    <p>Each step ends with a <strong>check</strong>: a number compared with a limit. If a check fails, either fix the problem or write down why you accept it. This way of working comes from <a href="https://pedrobtz.github.io/py-dazflow/">dazflow</a>, a Python tool for modelling projects. dazflow itself handles monthly, quarterly and yearly data, so here we borrow its steps and run our own code on daily data.</p>
+    <div class="scroll-x"><table>
+      <thead><tr><th scope="col">Step</th><th scope="col">Question</th><th scope="col">Check</th></tr></thead>
+      <tbody>
+        <tr><td><a href="#ingest">1. Collect</a></td><td>What data do we have, and what does it mean?</td><td>Every day is there, on one clock</td></tr>
+        <tr><td><a href="#clean">2. Clean</a></td><td>Which values can we trust?</td><td>Our totals are within 2% of the official ones</td></tr>
+        <tr><td><a href="#explore">3. Explore</a></td><td>What moves consumption?</td><td>Each effect has the direction we expect</td></tr>
+        <tr><td><a href="#build">4. Build</a></td><td>Which ingredients does a model need?</td><td>Each ingredient improves forecasts of unseen days by at least 1%</td></tr>
+        <tr><td><a href="#select">5. Select</a></td><td>Which model is best, and is the gap real?</td><td>Better than repeating last week, in both years</td></tr>
+        <tr><td><a href="#diagnose">6. Diagnose</a></td><td>Where does it still go wrong?</td><td>The 80% range holds about 80% of days, and more</td></tr>
+        <tr><td><a href="#run">7. Run and watch</a></td><td>Does it keep working?</td><td>Every forecast is saved before the day starts</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">dazflow's names for these are ingest, clean, explore, build, select, diagnose, and forecast and report.</p>
+  </section>
+
+  <section id="ingest">
+    <h2>1. Collect the data</h2>
+    <p>Before any modelling, write down what each series measures, where it comes from and when it becomes available. The last point is easy to forget: a model may only use what is known at the moment of the forecast.</p>
+    <div class="scroll-x"><table>
+      <thead><tr><th scope="col">Series</th><th scope="col">Source</th><th scope="col">Role</th><th scope="col">Known when we forecast?</th></tr></thead>
+      <tbody>
+        <tr><td>Hourly load, MW</td><td><a href="https://www.energy-charts.info/">energy-charts.info</a></td><td>What we forecast, added up to days</td><td>Up to some hours ago, sometimes days</td></tr>
+        <tr><td>Daily consumption, GWh</td><td><a href="https://energiedashboard.admin.ch/">Federal energy dashboard</a></td><td>Checks and repairs the first</td><td>Up to about yesterday, later revised</td></tr>
+        <tr><td>Temperature, °C</td><td><a href="https://open-meteo.com/">Open-Meteo</a>, eight cities</td><td>Explains consumption</td><td>Only as a weather forecast, 7 days ahead</td></tr>
+        <tr><td>Consumption by canton, GWh</td><td><a href="https://www.swissgrid.ch/en/home/operation/grid-data/generation.html">Swissgrid</a></td><td>Only to explore</td><td>No, about a month late</td></tr>
+        <tr><td>Calendar</td><td>Computed</td><td>Explains consumption</td><td>Always</td></tr>
+      </tbody>
+    </table></div>
+    <p>Two details matter here. The hours are stored in UTC, but people live in local time, so a day runs from midnight to midnight in Zurich. When the clocks change, a day has 23 or 25 hours. And a missing hour must stay visible as a gap. If it is silently skipped, the day's total is simply too low.</p>
+    <p class="check" id="check-ingest"></p>
+    <details><summary>R code</summary><pre data-code="ingest"></pre></details>
+  </section>
+
+  <section id="clean">
+    <h2>2. Clean the data</h2>
+    <p>An unusual value is not always an error. Christmas is unusual and correct. A meter failure is unusual and wrong. So first ask what you would <em>expect</em> for that day, then look at how far off it is.</p>
+    <p>Try it: tell the check more about the world, and see which days still stand out.</p>
+    <div class="card">
+      <h3>Daily consumption, GWh</h3>
+      <div class="filter">
+        <label>The check knows <select id="clean-knows">
+          <option value="z_season">the season</option>
+          <option value="z_calendar">+ weekends and holidays</option>
+          <option value="z_weather">+ temperature</option>
+        </select></label>
+      </div>
+      <div class="slider"><label for="clean-limit">Flag a day when it is more than <strong id="clean-limit-value"></strong> times the typical miss away</label>
+        <input type="range" id="clean-limit" min="2.5" max="10" step="0.5" value="3"></div>
+      <p id="clean-result" aria-live="polite"></p>
+      <div class="legend muted"><span><i class="key dot"></i>Normal</span><span><i class="key dot flagged"></i>Flagged</span><span class="muted">Click a flagged day to see its hours</span></div>
+      <div class="plot" id="clean-plot"></div>
+      <div id="clean-day">
+        <div class="filter"><label>Hours of <select id="clean-pick"></select></label></div>
+        <p class="muted" id="clean-day-note"></p>
+        <div class="legend muted"><span><i class="key"></i>That day</span><span><i class="key grey"></i>Same weekday, one week earlier</span></div>
+        <div class="plot small" id="clean-hours"></div>
+      </div>
+    </div>
+    <p>A check that knows weekends and holidays raises fewer false alarms at the same limit. Adding temperature brings some back: the model fits better, so the typical miss gets smaller, and the same limit becomes stricter. A limit only makes sense together with the model behind it.</p>
+    <p><strong>What to do with a bad value?</strong> There are three honest options: replace it from a better source, leave it out, or keep it and say so. We did this:</p>
+    <ul id="treatments"></ul>
+    <p class="check" id="check-clean"></p>
+    <details><summary>R code</summary><pre data-code="clean outliers"></pre></details>
+  </section>
+
+  <section id="explore">
+    <h2>3. Explore</h2>
+    <p>Now look for patterns that a model could use. Plot first, calculate second.</p>
+    <h3>How much is it?</h3>
+    <div class="facts" id="facts"></div>
+    <p>Grid operators like the next chart, the <strong>load duration curve</strong>. It sorts all hours from the highest load to the lowest. The left end shows how much power is needed only rarely, the right end how much is needed all the time.</p>
+    <div class="card">
+      <h3>Load that is exceeded in a given share of hours, GW</h3>
+      <div class="plot small" id="duration-plot"></div>
+      <p id="duration-result"></p>
+    </div>
+
+    <h3>The day</h3>
+    <div class="card">
+      <h3>Typical load by hour, GW</h3>
+      <div class="filter"><label>Season <select id="day-season"><option value="winter">Winter</option><option value="summer">Summer</option><option value="between">Spring and autumn</option></select></label></div>
+      <div class="legend muted"><span><i class="key"></i>Working day</span><span><i class="key saturday"></i>Saturday</span><span><i class="key sunday"></i>Sunday</span></div>
+      <div class="plot" id="day-plot"></div>
+      <p id="day-result" aria-live="polite"></p>
+    </div>
+    <p>We forecast whole days, so this shape disappears in the total. For an hourly forecast it would be the strongest pattern of all.</p>
+
+    <h3>The week</h3>
+    <div class="card">
+      <h3>Daily consumption by weekday, GWh</h3>
+      <div class="filter"><label>Season <select id="week-season"><option value="all">Whole year</option><option value="winter">Winter</option><option value="summer">Summer</option><option value="between">Spring and autumn</option></select></label></div>
+      <div class="plot" id="week-plot"></div>
+      <p class="muted">Line: the middle day. Box: the middle half of all days. Whiskers: 90% of all days. Without holidays and the Christmas period.</p>
+      <p id="week-result" aria-live="polite"></p>
+    </div>
+    <p>Compare the whole year with a single season. The boxes get much shorter, because most of the spread within a weekday comes from the season. This is why you should look at patterns together, not only one by one.</p>
+
+    <h3>The year</h3>
+    <div class="card">
+      <h3>Daily consumption through the year, GWh, average of 7 days</h3>
+      <div class="filter"><label>Year <select id="year-pick"></select></label></div>
+      <div class="legend muted"><span><i class="key"></i><span id="year-name"></span></span><span><i class="key grey"></i>Middle of all years</span><span><i class="key area"></i>Lowest to highest of the other years</span></div>
+      <div class="plot" id="year-plot"></div>
+      <p id="year-result" aria-live="polite"></p>
+    </div>
+
+    <h3>Over the years</h3>
+    <div class="card">
+      <h3>Average consumption per day, GWh</h3>
+      <div class="plot small" id="trend-plot"></div>
+      <p id="trend-result"></p>
+    </div>
+    <p>Be careful with this one. The gap between our hourly source and the official figures changes from year to year, so part of these ups and downs is the measurement and not the country. For a 14-day forecast that matters little, for a statement about the trend it matters a lot.</p>
+
+    <h3>The cantons</h3>
+    <p>So far we looked at the whole country. Where is the electricity used, and does it follow people or industry? Swissgrid publishes some small cantons only together with a neighbour, so the map has 18 areas.</p>
+    <div class="card" id="cantons">
+      <div class="filter"><label>Colour by <select id="map-measure"></select></label></div>
+      <div class="legend muted" id="map-legend"></div>
+      <div id="canton-map"></div>
+      <p class="muted" id="map-hint">Click an area, or choose one: <select id="map-area" aria-label="Area"></select></p>
+      <p id="map-result" aria-live="polite"></p>
+      <h3 class="gap" id="history-title"></h3>
+      <div class="plot small" id="history-plot"></div>
+      <h3 class="gap">Does it explain consumption per resident?</h3>
+      <div class="filter"><label>Compare with <select id="relation-measure"></select></label></div>
+      <div class="plot" id="relation-plot"></div>
+      <p id="relation-result" aria-live="polite"></p>
+    </div>
+    <div id="canton-lesson"></div>
+    <p>Our forecast is for the whole country and does not use this data, because it arrives about a month late. The map is here for another reason: it shows that you should ask how a number was made before you explain it.</p>
+
+    <h3>The weather and the holidays</h3>
+    <div class="card">
+      <h3>Consumption by temperature, one dot per day</h3>
+      <div class="filter"><label>Highlight <select id="explore-group">
+        <option value="work">Working days</option><option value="weekend">Weekends</option>
+        <option value="holiday">Public holidays</option><option value="yearend">24 December to 2 January</option>
+        <option value="bridge">Bridge days</option></select></label></div>
+      <p id="explore-result" aria-live="polite"></p>
+      <div class="plot" id="explore-plot"></div>
+      <p class="muted">The line is the average of the highlighted days in steps of 3 °C, where there are at least 5 days. A bridge day is a single working day between a holiday and a weekend.</p>
+    </div>
+    <p>The shape is a bent line, not a straight one: consumption rises when it gets colder, because of heating. It is flat in mild weather, and turns up a little on hot days, because of cooling. A model that only knows straight lines would miss that.</p>
+    <p id="explore-effects"></p>
+    <h3>Memory</h3>
+    <p>If today is higher than usual, is tomorrow too? The bars show how similar days are to earlier days. 1 means that they move together exactly, 0 means no link.</p>
+    <div class="card">
+      <h3>Similarity to earlier days</h3>
+      <div class="filter"><label>After removing <select id="memory-kind">
+        <option value="raw">nothing</option><option value="calendar">season and calendar</option>
+        <option value="weather">season, calendar and temperature</option></select></label></div>
+      <p id="memory-result" aria-live="polite"></p>
+      <div class="plot small" id="memory-plot"></div>
+    </div>
+    <p>Even after we remove everything we can explain, days are still similar to the days before. Something slow is going on that we do not measure, such as the economy, solar panels or a change in how the data is collected. So recent days carry information that neither the calendar nor the weather gives us. The next step uses this.</p>
+    <p class="check" id="check-explore"></p>
+    <details><summary>R code</summary><pre data-code="patterns explore"></pre></details>
+  </section>
+
+  <section id="build">
+    <h2>4. Build a model</h2>
+    <p>Build your own. Choose the ingredients, and the model is tested on 88 past dates over two years. Each time it learns only from the days before that date, then forecasts the next 14.</p>
+    <div class="card">
+      <fieldset id="build-parts"><legend>Ingredients</legend>
+        <label><input type="checkbox" value="1">Day of the week</label>
+        <label><input type="checkbox" value="2">Season</label>
+        <label><input type="checkbox" value="4">Holidays</label>
+        <label><input type="checkbox" value="8">Temperature</label>
+        <label><input type="checkbox" value="16">Recent errors</label>
+      </fieldset>
+      <p id="build-result" aria-live="polite"></p>
+      <div class="legend muted"><span><i class="key"></i>Actual</span><span><i class="key forecast"></i>Your forecast</span><span><i class="key forecast-area"></i>80% range</span><span><i class="key weekend"></i>Weekend</span><span><i class="key holiday"></i>Public holiday</span></div>
+      <div class="plot" id="build-plot"></div>
+      <div class="slider"><label for="build-origin">Forecast starting on <strong id="build-date"></strong></label>
+        <input type="range" id="build-origin" min="0" max="87" step="1" value="60"></div>
+      <p class="muted" id="build-one"></p>
+    </div>
+    <div id="build-lesson"></div>
+    <p><strong>What the ingredients do.</strong> This model is a GAM, a sum of simple effects: one number per weekday, one smooth curve over the year, one over temperature. “Recent errors” looks at how wrong the model was in the last days and carries that forward. It is the memory from step 3.</p>
+    <p class="note"><strong>A trap: information from the future.</strong> Temperature here is what was really measured for the first 7 days. In real life we would only have a weather forecast, so its benefit in the first week looks a bit bigger than it is. After day 7 the model gets the normal temperature for the season. The live models use only the weather forecast of that moment.</p>
+    <p class="check" id="check-build"></p>
+    <details><summary>R code</summary><pre data-code="build"></pre></details>
+  </section>
+
+  <section id="select">
+    <h2>5. Select</h2>
+    <h3>First decide what “good” means</h3>
+    <p>A forecast has a middle value and an 80% range. The score, called <strong>pinball loss</strong>, judges both. Move the sliders to see how.</p>
+    <div class="card">
+      <div class="plot tiny" id="score-plot"></div>
+      <div class="two">
+        <div class="slider"><label for="score-actual">What happened: <strong id="score-actual-value"></strong></label><input type="range" id="score-actual" min="150" max="220" value="192"></div>
+        <div class="slider"><label for="score-width">Width of the range: <strong id="score-width-value"></strong></label><input type="range" id="score-width" min="0" max="60" step="2" value="20"></div>
+      </div>
+      <p id="score-result" aria-live="polite"></p>
+    </div>
+    <p>A very wide range is safe but useless, and costs points every day. A narrow one is cheap until it is wrong. So the best strategy is to say honestly how sure you are.</p>
+
+    <h3>Then compare the models</h3>
+    <p>This is our <a href="../benchmark/">benchmark</a>, the daily part. All models forecast the same 88 dates. The settings of the R models were chosen on the first year, so only the second year is a fair test. Switch between the two to see how much a ranking can move.</p>
+    <div class="card">
+      <div class="filter"><label>Year <select id="select-year"><option value="test">Test year</option><option value="validation">Year used for the settings</option></select></label></div>
+      <div class="scroll-x"><table id="select-table"></table></div>
+      <h3 class="gap">Compared with Chronos</h3>
+      <div class="plot small" id="select-plot"></div>
+      <p class="muted">Difference in score, left is better. The bar shows the 95% interval. If it crosses the line, 44 dates are not enough to tell the two apart.</p>
+      <p id="select-result" aria-live="polite"></p>
+    </div>
+    <dl class="models">
+      <dt>Same as last week</dt><dd>The baseline. If a model cannot beat it, we do not need the model.</dd>
+      <dt>ETS</dt><dd>Follows the level and the weekly pattern, and trusts recent days most.</dd>
+      <dt>ARIMA + calendar</dt><dd>Waves for week and year, plus holidays, plus memory.</dd>
+      <dt>GAM</dt><dd>Smooth curves and one number per type of day, plus memory. This is the model from step 4, without temperature.</dd>
+      <dt>LightGBM</dt><dd>Hundreds of small decision trees, each correcting the ones before.</dd>
+      <dt>Chronos</dt><dd>A large network already trained on many other time series. It has never been trained on Swiss data and knows no holidays.</dd>
+    </dl>
+
+    <h3>Two models are often better than one</h3>
+    <p>Models make different mistakes, and in an average some of these cancel out. Choose two models and look for the lowest point of the curves.</p>
+    <div class="card">
+      <div class="filter"><label>Mix <select id="mix-a"></select></label><label>with <select id="mix-b"></select></label></div>
+      <div class="legend muted"><span><i class="key"></i>Test year</span><span><i class="key grey"></i>Year before</span></div>
+      <div class="plot small" id="mix-plot"></div>
+      <div class="slider"><label for="mix-weight">Share of <span id="mix-name"></span>: <strong id="mix-value"></strong></label><input type="range" id="mix-weight" min="0" max="100" step="5" value="50"></div>
+      <p id="mix-result" aria-live="polite"></p>
+    </div>
+    <p>For most pairs, the best share is different in the two years, so you cannot know it in advance. That is why we use a plain average: it is close to the best, and there is nothing to tune. We also tested giving more weight to models that did better recently. Over two years, it did not help.</p>
+    <p class="check" id="check-select"></p>
+    <details><summary>R code of the models</summary><p class="muted">In <a href="https://github.com/pedrobtz/Strom/blob/main/benchmark/models.R">benchmark/models.R</a>, explained on the <a href="../benchmark/">benchmark page</a>.</p></details>
+  </section>
+
+  <section id="diagnose">
+    <h2>6. Diagnose</h2>
+    <p>A good average can hide bad days. Before using a model, look at where it fails. The limits below were set for this page. Choose yours before you see the results.</p>
+    <div class="card">
+      <div class="filter"><label>Model <select id="diagnose-model"></select></label></div>
+      <div class="scroll-x"><table id="diagnose-table"></table></div>
+      <h3 class="gap">Average error by days ahead, %</h3>
+      <div class="legend muted"><span><i class="key forecast"></i><span id="diagnose-name"></span></span><span><i class="key grey"></i>Same as last week</span></div>
+      <div class="plot small" id="diagnose-plot"></div>
+    </div>
+    <div id="diagnose-lesson"></div>
+    <p>A failed check does not have to stop the project, but the reason must be written down. For example: the range of our live LightGBM held only about 70% of the values, so we made it about 30% wider and noted it. Chronos knows no holidays. We accept that, because it is only used next to a model that does.</p>
+  </section>
+
+  <section id="run">
+    <h2>7. Run and watch</h2>
+    <p>A test on past data can fool you, even an honest one: after many attempts, something looks good by chance. The best test is the future. So the project runs by itself:</p>
+    <ol>
+      <li>Every night new data is downloaded and checked.</li>
+      <li>All models forecast at the same moment, from the same data.</li>
+      <li>Each forecast is saved before the day starts and is never changed.</li>
+      <li>When the day is over, it is scored, and the leaderboard is updated.</li>
+    </ol>
+    <p>The models that run today went further than those above. Some use temperature forecasts, one keeps adjusting itself every day, and one is a small network trained only on Swiss data. <a href="https://pedrobtz.github.io/zulm/articles/electricity.html">How to train such a network in R, step by step</a>.</p>
+    <div class="card"><h3 id="board-title"></h3><div class="scroll-x"><table id="board-table"></table></div>
+      <p class="muted" id="board-note"></p></div>
+    <p class="check" id="check-run"></p>
+    <h3>Write down what did not work</h3>
+    <p>Most ideas fail. If nobody writes that down, somebody tries them again. Some from <a href="https://github.com/pedrobtz/Strom/blob/main/benchmark/experiments.md">our list</a>:</p>
+    <div class="scroll-x"><table>
+      <thead><tr><th scope="col">Idea</th><th scope="col">Result</th><th scope="col">Lesson</th></tr></thead>
+      <tbody>
+        <tr><td>Give LightGBM the temperature</td><td class="text">4 to 5% better</td><td class="text">All of it in days 1 to 7, where a weather forecast exists</td></tr>
+        <tr><td>Give it the sunshine too</td><td class="text">About 1.5% worse</td><td class="text">More data is not always better</td></tr>
+        <tr><td>Tell it about bridge days</td><td class="text">24% better on those days</td><td class="text">Knowing the country helps, but there were only 8 such days</td></tr>
+        <tr><td>Use the same holiday in earlier years</td><td class="text">Better at Christmas, 18% worse on other holidays</td><td class="text">Check all cases, not only the one you had in mind</td></tr>
+        <tr><td>Average different kinds of models</td><td class="text">5 to 7% better</td><td class="text">Often the cheapest improvement</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="you">
+    <h2>Your turn</h2>
+    <ol>
+      <li>In step 2, find a limit that catches 5 December 2024 but no public holiday. Does it depend on what the check knows?</li>
+      <li>In step 4, find the best model with only two ingredients. Why these two?</li>
+      <li>In step 5, find two models whose mix is better than both of them in both years.</li>
+      <li>In step 6, find the models whose 80% range fails the check. Is the range too narrow or too wide, and what would you do about it?</li>
+    </ol>
+    <details><summary>Answers</summary><ol id="answers"></ol></details>
+    <h3>What we left open</h3>
+    <ul>
+      <li>Older faulty days are still in the training data. We only have official totals since December 2026 to repair them.</li>
+      <li>The hourly source is on average 4 to 11% above the official consumption, depending on the year. We forecast the source, not the official figure.</li>
+      <li>The two test years overlap with the choices we made along the way. Only the live forecasts are completely new to the models.</li>
+    </ul>
+  </section>
+
+  <footer class="muted">
+    <p id="snapshot"></p>
+    <p>Data: <a href="https://www.energy-charts.info/">energy-charts.info</a> (CC BY 4.0), Swiss Federal Office of Energy, <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0), Swissgrid, Swiss Federal Statistical Office (population, jobs), © swisstopo (borders). Code: <a href="https://github.com/pedrobtz/Strom/tree/main/modelling">GitHub</a>.</p>
+  </footer>
+</main>
+<script src="charts.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

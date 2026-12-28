@@ -31,7 +31,7 @@ time series model with 28 million parameters, runs on the CPU of the GitHub runn
 It sees past load only, not the weather or public holidays.
 
 It forecasts the load of the next 14 days, in GWh per day, every day. The baseline to beat is
-the same weekday of last week. Until 26 December 2026 there were also hourly and weekly
+the same weekday of last week. Until 28 December 2026 there were also hourly and weekly
 forecasts. They are still in the logs, marked by `kind`.
 
 Each forecast has a median and an 80% range. `data/forecasts-YYYY.csv` is an
@@ -69,6 +69,8 @@ The Transformer (`scripts/transformer.py`) is a small neural network trained onl
 load, the mean of three. The nightly action trains it further once a month, on the newest
 data, and keeps the trained networks in `data/transformer/`. It is part of the average with
 temperature, together with Chronos and LightGBM.
+[An article of the R package zulm](https://pedrobtz.github.io/zulm/articles/electricity.html) trains
+almost the same network in R, from the data in this repository.
 
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
@@ -100,6 +102,23 @@ every forecast are in `benchmark/`. It is run by hand, not by the nightly action
 [What we have tried](benchmark/experiments.md) lists every method, input and data source
 tested so far, including what did not help. Read it before testing an idea, and add the
 result afterwards.
+
+## Modelling guide
+
+[How to build a forecast, step by step](https://pedrobtz.github.io/Strom/modelling/) explains the
+whole project for learners, with charts to play with: data, quality checks, exploration, models,
+selection, diagnosis and monitoring. The steps follow [dazflow](https://github.com/pedrobtz/py-dazflow),
+the daily benchmark is the selection step. It is a snapshot: `Rscript modelling/prepare.R` computes
+`modelling/data.json` again (about 2 minutes; `--quick` uses two test points only).
+`python modelling/cantons.py` does the same for the canton map (`modelling/cantons.json`: population and
+jobs from the Federal Statistical Office, borders from swisstopo; needs Node).
+
+## Energy page
+
+[Energy in Switzerland](https://pedrobtz.github.io/Strom/energy/) shows where the electricity comes from,
+when the country imports, and who uses it, by sector. The forecasts do not use this data.
+`python energy/prepare.py` downloads the yearly and monthly statistics of the Swiss Federal Office of
+Energy, checks that they add up and writes `energy/data.json`. It is not part of the scheduled action.
 
 ## Run locally
 
