@@ -5,7 +5,8 @@ A daily forecast of Swiss electricity load, scored in public:
 
 It shows the forecast of the model that currently ranks first, with a leaderboard below.
 A slider under the chart goes back to earlier forecasts and shows each one against
-what happened.
+what happened. The gray line shows what the same model had said about each earlier day, in the
+last forecast made before that day started.
 
 `index.html` is a static page with no build step. A GitHub Action
 ([update.yml](.github/workflows/update.yml)) refreshes the files in `data/` every
