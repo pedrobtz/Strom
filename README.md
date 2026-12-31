@@ -76,7 +76,8 @@ almost the same network in R, from the data in this repository.
 The temperature models use the forecast available at that moment for up to 7 days, and the
 seasonal normal after that. If Open-Meteo is down they sit out, and that day is not ranked.
 The strip below the chart shows measured temperature and those forecasts, which are kept
-for the slider in `data/weather-forecasts.csv`.
+for the slider in `data/weather-forecasts.csv`. Its gray line is what was forecast for each
+earlier day, the day before.
 
 "Why this forecast?" shows what moved a LightGBM forecast away from the mean of the last 7
 days: the season, the calendar, temperature and recent load. These are the SHAP values of

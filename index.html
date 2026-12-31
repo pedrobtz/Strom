@@ -151,7 +151,7 @@ a { color: inherit; }
         <dt>Big changes</dt><dd>The same measure, only where a big change was expected: Chronos, GAM and LightGBM together forecast at least <span id="big-cutoff"></span> more or less than last week. Compare models with each other here, not with the first score: repeating last week usually does badly on such days. It does not affect the ranking and stays empty until <span id="big-needed"></span> such days have been scored.</dd>
         <dt>Average error</dt><dd>How far the middle forecast was off.</dd>
         <dt>Inside 80% range</dt><dd>How often the actual value fell in the range. The ideal is 80%.</dd>
-        <dt>Temperature</dt><dd>The orange line is the temperature forecast available when the load forecast was made, up to 7 days ahead. When consumption data is late, it begins with the temperatures measured until then, which the models also knew.</dd>
+        <dt>Temperature</dt><dd>The gray line is what was forecast for each earlier day, the day before. The orange line is the temperature forecast available when the load forecast was made, up to 7 days ahead. When consumption data is late, it begins with the temperatures measured until then, which the models also knew.</dd>
         <dt>Live and simulated days</dt><dd>On live days, forecasts were saved before the period started. Simulated days repeat the past with the data that would have been available then. They are weaker proof, because the models were chosen after seeing how they did in the past. Live days replace them one by one. All models are always scored on the same days.</dd>
       </dl></details>
     </section>
@@ -269,11 +269,12 @@ function forecastPoints(data, origin) {
 /* What the model had said about the days before this forecast: for each day, the last scored
    forecast made before that day started. */
 function addPast(data, origin, pts) {
-  const made = data.origins.filter(o => !o.update).map(o => ({ start: stamp(o.start), first: stamp(o.start) + (o.started ?? 0) * DAY, p50: o.p50 }));
+  const made = data.origins.filter(o => !o.update).map(o => ({ made: o.made, start: stamp(o.start), first: stamp(o.start) + (o.started ?? 0) * DAY, p50: o.p50 }));
   for (const p of pts) {
     if (p.t >= stamp(origin.start)) break;
     const o = made.findLast(o => o.first <= p.t);
     p.past = o?.p50[Math.round((p.t - o.start) / DAY)] ?? undefined;
+    if (p.past !== undefined) p.pastMade = o.made;
   }
 }
 /* The axes stay the same for every slider position and model. The load axis covers everything that
@@ -332,13 +333,16 @@ const show = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...o 
 const title = p => show(p.t, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) + (p.day ? ` · ${p.day}` : "");
 /* Temperature on the periods of the chart: measured, and forecast at that moment.
    The lines break where those of the chart do. "seen" stops where consumption stops; "used" starts
-   with the forecast, and is measured temperature until the moment the forecast was made. */
+   with the forecast, and is measured temperature until the moment the forecast was made. "pastWarm" is
+   the temperature forecast that was available when the past load forecast of that day was made. */
 function addTemperature(temperature, origin, pts, known) {
   const { actual, forecasts } = temperature.daily, ahead = forecasts[origin.made];
+  const moments = Object.keys(forecasts).sort();
   const at = (s, t) => s?.values[Math.round((t - stamp(s.start)) / DAY)] ?? undefined;
   pts.forEach(p => { 
     p.warm = at(actual, p.t);
     p.expected = at(ahead, p.t);
+    if (p.pastMade) p.pastWarm = at(forecasts[moments.findLast(m => m <= p.pastMade)], p.t);
     if (p.t <= known) p.seen = p.warm;
     if (ahead && p.mid !== undefined) p.used = p.t < stamp(ahead.start) ? p.warm : p.expected;
   });
@@ -366,6 +370,7 @@ function drawTemperature(pts, axis, mark, title) {
   dates(f, pts, x);
   svgEl("line", { x1: x(mark), x2: x(mark), y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, f.svg);
   const weight = f.w < 480 ? 1.5 : 2;
+  unbroken(pts, "pastWarm", step).forEach(r => stepLine(f, x, y, step, "var(--past)", 1.5)(r, "pastWarm"));
   unbroken(pts, "used", step).forEach((ahead, i) => {
     const before = pts.find(p => p.t === ahead[0].t - step)?.warm;
     if (!i && before !== undefined) ahead.unshift({ t: ahead[0].t, joint: true, used: before });
@@ -379,6 +384,7 @@ function drawTemperature(pts, axis, mark, title) {
     i => {
       const p = pts[i], rows = [];
       if (p.seen !== undefined) rows.push([`${fmt(p.seen, 1)} °C`, "measured", ""]);
+      if (p.pastWarm !== undefined) rows.push([`${fmt(p.pastWarm, 1)} °C`, "forecast before that day", "past"]);
       if (p.used !== undefined) rows.push([`${fmt(p.used, 1)} °C`, p.expected === undefined ? "measured before the forecast was made" : "forecast", "forecast"]);
       if (!rows.length) rows.push(["–", "no temperature", null]);
       hair.setAttribute("x1", middle(p)); hair.setAttribute("x2", middle(p)); hair.setAttribute("visibility", "visible");
@@ -431,8 +437,8 @@ function drawForecast(data, origin, axes, temperature) {
     () => hair.setAttribute("visibility", "hidden"));
   if (temperature) drawTemperature(pts, axes.warm, ahead[0].t, title);
   const cell = (v, d = 1) => (v === undefined ? "–" : fmt(v, d));
-  table($("forecast-table"), ["Day", "Actual (GWh)", "Forecast", "80% range", "Past forecast", ...(temperature ? ["Measured °C", "Forecast °C"] : [])],
-    [...pts].reverse().map(p => [title(p), cell(p.actual), cell(p.mid), p.mid === undefined ? "–" : `${cell(p.lo)}–${cell(p.hi)}`, cell(p.past), ...(temperature ? [cell(p.warm, 1), cell(p.expected, 1)] : [])]));
+  table($("forecast-table"), ["Day", "Actual (GWh)", "Forecast", "80% range", "Past forecast", ...(temperature ? ["Measured °C", "Forecast °C", "Past forecast °C"] : [])],
+    [...pts].reverse().map(p => [title(p), cell(p.actual), cell(p.mid), p.mid === undefined ? "–" : `${cell(p.lo)}–${cell(p.hi)}`, cell(p.past), ...(temperature ? [cell(p.warm, 1), cell(p.expected, 1), cell(p.pastWarm, 1)] : [])]));
 }
 
 
