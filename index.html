@@ -11,7 +11,7 @@
   color-scheme: light;
   --page: #fff; --surface: #fff; --ink: #191919; --ink-2: #666;
   --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
-  --series: #257de0; --forecast: #f47230; --forecast-band: #fde3d6;
+  --series: #257de0; --forecast: #f47230; --forecast-band: #fde3d6; --past: #808080;
   --weekend: rgba(140,200,75,.2); --holiday: rgba(20,105,75,.24); /* light green, and a deep alpine green */
   --season: #4a3aa7; --calendar: #eda100; --warmth: #c23a6b; --recent: #b4b3ab;
 }
@@ -30,6 +30,7 @@ select { font: inherit; color: inherit; background: var(--surface); border: 1px 
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .key { display: inline-block; width: 16px; height: 2px; background: var(--series); border-radius: 1px; }
 .key.forecast { background: var(--forecast); }
+.key.past { background: var(--past); }
 .key.forecast-area { height: 12px; background: var(--forecast-band); border-radius: 2px; }
 .key.weekend, .key.holiday { height: 12px; background: var(--weekend); border-radius: 2px; }
 .key.holiday { background: var(--holiday); }
@@ -105,6 +106,7 @@ a { color: inherit; }
         <span><i class="key"></i>Actual</span>
         <span><i class="key forecast"></i>Forecast</span>
         <span><i class="key forecast-area"></i>80% range</span>
+        <span><i class="key past"></i>Past forecasts, made the day before</span>
         <span><i class="key weekend"></i>Weekend</span>
         <span><i class="key holiday"></i>Public holiday</span>
       </div>
@@ -264,6 +266,16 @@ function forecastPoints(data, origin) {
     return k < 0 ? p : { ...p, scored: k >= (origin.started ?? 0), lo: origin.p10[k], mid: origin.p50[k], hi: origin.p90[k] };
   });
 }
+/* What the model had said about the days before this forecast: for each day, the last scored
+   forecast made before that day started. */
+function addPast(data, origin, pts) {
+  const made = data.origins.filter(o => !o.update).map(o => ({ start: stamp(o.start), first: stamp(o.start) + (o.started ?? 0) * DAY, p50: o.p50 }));
+  for (const p of pts) {
+    if (p.t >= stamp(origin.start)) break;
+    const o = made.findLast(o => o.first <= p.t);
+    p.past = o?.p50[Math.round((p.t - o.start) / DAY)] ?? undefined;
+  }
+}
 /* The axes stay the same for every slider position and model. The load axis covers everything that
    happened and nearly all forecasts; the few ranges beyond it are cut off at the edge. */
 function fixedAxes(data, origins, temperature) {
@@ -377,6 +389,7 @@ function drawTemperature(pts, axis, mark, title) {
 function drawForecast(data, origin, axes, temperature) {
   const step = DAY, made = stamp(origin.made);
   const pts = forecastPoints(data, origin);
+  addPast(data, origin, pts);
   markDays(pts);
   if (temperature) addTemperature(temperature, origin, pts, stamp(data.actual.start) + (data.actual.values.length - 1) * step);
   const f = frame($("forecast"), `Line chart of electricity load, daily: the forecast made on ${madeText(origin)} and what happened.`, 50);
@@ -399,6 +412,7 @@ function drawForecast(data, origin, axes, temperature) {
   const mx = x(ahead[0].t);
   svgEl("line", { x1: mx, x2: mx, y1: f.top, y2: f.bottom, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, f.svg);
   svgEl("text", { x: mx, y: f.top - 8, "text-anchor": "middle" }, f.svg, "Forecast starts");
+  unbroken(pts, "past", step).forEach(r => stepLine(f, x, y, wide, "var(--past)", 1.5)(r, "past"));
   stepLine(f, x, y, wide, "var(--forecast)", weight)(ahead, "mid");
   unbroken(pts, "actual", step).forEach(r => stepLine(f, x, y, wide, "var(--series)", weight)(r, "actual"));
   dates(f, pts, x);
@@ -409,6 +423,7 @@ function drawForecast(data, origin, axes, temperature) {
     i => {
       const p = pts[i], rows = [];
       if (p.actual !== undefined) rows.push([`${fmt(p.actual, 1)} GWh`, "actual", ""]);
+      if (p.past !== undefined) rows.push([`${fmt(p.past, 1)} GWh`, "forecast before that day", "past"]);
       if (p.mid !== undefined) rows.push([`${fmt(p.mid, 1)} GWh`, "forecast", "forecast"], [`${fmt(p.lo, 1)}–${fmt(p.hi, 1)}`, "80% range", "forecast-area"]);
       hair.setAttribute("x1", middle(p)); hair.setAttribute("x2", middle(p)); hair.setAttribute("visibility", "visible");
       showTip(f, middle(p), title(p), rows);
@@ -416,8 +431,8 @@ function drawForecast(data, origin, axes, temperature) {
     () => hair.setAttribute("visibility", "hidden"));
   if (temperature) drawTemperature(pts, axes.warm, ahead[0].t, title);
   const cell = (v, d = 1) => (v === undefined ? "–" : fmt(v, d));
-  table($("forecast-table"), ["Day", "Actual (GWh)", "Forecast", "80% range", ...(temperature ? ["Measured °C", "Forecast °C"] : [])],
-    [...pts].reverse().map(p => [title(p), cell(p.actual), cell(p.mid), p.mid === undefined ? "–" : `${cell(p.lo)}–${cell(p.hi)}`, ...(temperature ? [cell(p.warm, 1), cell(p.expected, 1)] : [])]));
+  table($("forecast-table"), ["Day", "Actual (GWh)", "Forecast", "80% range", "Past forecast", ...(temperature ? ["Measured °C", "Forecast °C"] : [])],
+    [...pts].reverse().map(p => [title(p), cell(p.actual), cell(p.mid), p.mid === undefined ? "–" : `${cell(p.lo)}–${cell(p.hi)}`, cell(p.past), ...(temperature ? [cell(p.warm, 1), cell(p.expected, 1)] : [])]));
 }
 
 
